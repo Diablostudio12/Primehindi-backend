@@ -15,6 +15,7 @@ export function registerEngagement(app) {
   });
 
   const ready = pool.query(`
+    SELECT pg_advisory_xact_lock(2147483000, 42);
     ALTER TABLE comments ADD COLUMN IF NOT EXISTS episode_id INT REFERENCES episodes(id) ON DELETE CASCADE;
     CREATE INDEX IF NOT EXISTS comments_anime_episode_idx ON comments(anime_id, episode_id);
     CREATE TABLE IF NOT EXISTS reviews(
