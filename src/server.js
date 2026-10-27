@@ -28,6 +28,20 @@ app.use(cors({
   maxAge: 600
 }));
 app.use(express.json({limit:'8mb', strict:true}));
+// Validate the frontend proxy's client IP before rate limiting. Never trust client-supplied IP headers alone.
+app.use((req, res, next) => {
+  const expected = process.env.PROXY_SHARED_SECRET;
+  const supplied = req.headers['x-pdi-proxy-secret'];
+  if (expected && typeof supplied === 'string') {
+    const a = Buffer.from(expected);
+    const b = Buffer.from(supplied);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      const ip = String(req.headers['x-pdi-client-ip'] || '').trim();
+      if (net.isIP(ip)) Object.defineProperty(req, 'ip', { value: ip, configurable: true, enumerable: true });
+    }
+  }
+  next();
+});
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false,
   message: { error: 'Too many requests. Please try again later.' }
