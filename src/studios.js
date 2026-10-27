@@ -24,6 +24,7 @@ export function registerStudios(app) {
   });
 
   const ready = pool.query(`
+    SELECT pg_advisory_xact_lock(2147483000, 42);
     CREATE TABLE IF NOT EXISTS studios(
       id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,

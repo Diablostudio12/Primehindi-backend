@@ -10,7 +10,7 @@ export function registerDownloads(app) {
     max: 2
   });
 
-  const ready = pool.query('ALTER TABLE anime ADD COLUMN IF NOT EXISTS allow_download BOOLEAN NOT NULL DEFAULT false');
+  const ready = pool.query('SELECT pg_advisory_xact_lock(2147483000, 42); ALTER TABLE anime ADD COLUMN IF NOT EXISTS allow_download BOOLEAN NOT NULL DEFAULT false');
   ready.catch((e) => console.error('Download flag migration failed:', e.message));
 
   const truthy = (v) => v === true || v === 1 || v === '1' || String(v).toLowerCase() === 'true';

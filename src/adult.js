@@ -10,7 +10,7 @@ export function registerAdult(app) {
     max: 2
   });
 
-  const ready = pool.query('ALTER TABLE anime ADD COLUMN IF NOT EXISTS is_adult BOOLEAN NOT NULL DEFAULT false');
+  const ready = pool.query('SELECT pg_advisory_xact_lock(2147483000, 42); ALTER TABLE anime ADD COLUMN IF NOT EXISTS is_adult BOOLEAN NOT NULL DEFAULT false');
   ready.catch((e) => console.error('18+ migration failed:', e.message));
 
   const wantsAdult = (req) => ['1', 'true'].includes(String(req.query?.adult || '').toLowerCase());
