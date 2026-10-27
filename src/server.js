@@ -90,7 +90,7 @@ for (const [title, genre, legacyEpisodes, rating, colorA, colorB, year, status] 
     [title, slug, "Anime details can be updated from the Admin Portal.", year, [genre], rating, status, JSON.stringify({legacyEpisodes, colorA, colorB})]
   );
 }
-if(process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){const h=await bcrypt.hash(process.env.ADMIN_PASSWORD,12);await pool.query('insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do nothing',['PDI Admin',process.env.ADMIN_EMAIL.toLowerCase(),h,'admin'])}}
+if(process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){const email=process.env.ADMIN_EMAIL.trim().toLowerCase();const h=await bcrypt.hash(process.env.ADMIN_PASSWORD,12);await pool.query("insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do update set display_name=EXCLUDED.display_name,password_hash=EXCLUDED.password_hash,role='admin'",['PDI Admin',email,h,'admin'])}}
 function token(u){return jwt.sign({id:u.id,role:u.role,email:u.email},JWT_SECRET,{expiresIn:'7d'})}
 function auth(req,res,next){try{req.user=jwt.verify((req.headers.authorization||'').replace(/^Bearer /,''),JWT_SECRET);next()}catch{return res.status(401).json({error:'Unauthorized'})}}
 async function effectiveStaff(email, dbRole){const normalized=String(email||'').toLowerCase();if(normalized==='primordialdubbers@gmail.com')return {role:'owner',status:'active',permissions:{canUploadEpisodes:true,canEditPosters:true,canDelete:true,canModerateComments:true}};const t=await pool.query('select role,status,permissions from admin_team where email=$1',[normalized]);if(t.rows[0])return t.rows[0];return null}
