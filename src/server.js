@@ -46,12 +46,20 @@ const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false,
   message: { error: 'Too many requests. Please try again later.' }
 });
+const authIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false,
+  message: { error: 'Too many sign-in requests from this network. Please try again shortly.' }
+});
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false,
-  message: { error: 'Too many authentication attempts. Please try again in 15 minutes.' }
+  // Separate accounts on the same home/mobile network must not consume each other's login quota.
+  // Attempts for the same account remain limited even when its IP changes.
+  windowMs: 15 * 60 * 1000, limit: 20,
+  keyGenerator: (req) => String(req.body?.email || 'unknown').trim().toLowerCase() || 'unknown',
+  standardHeaders: 'draft-8', legacyHeaders: false,
+  message: { error: 'Too many authentication attempts for this account. Please try again in 15 minutes.' }
 });
 app.use('/api', apiLimiter);
-app.use(['/api/auth/login', '/api/auth/register', '/api/auth/google'], authLimiter);
+app.use(['/api/auth/login', '/api/auth/register', '/api/auth/google'], authIpLimiter, authLimiter);
 const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==='true'?{rejectUnauthorized:false}:false});
 const JWT_SECRET=process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32 || JWT_SECRET === 'change-me') {
