@@ -11,6 +11,7 @@ export function registerManga(app) {
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false, max: 3 });
   pool.on('error', e => console.error('[manga] pool error', e.message));
   const ready = pool.query(`
+    SELECT pg_advisory_xact_lock(2147483000, 42);
     CREATE TABLE IF NOT EXISTS manga_titles(
       id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, slug TEXT UNIQUE NOT NULL, description TEXT NOT NULL DEFAULT '',
       cover_url TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'ongoing', is_premium BOOLEAN NOT NULL DEFAULT false,
