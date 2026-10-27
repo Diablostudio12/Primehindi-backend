@@ -36,6 +36,7 @@ export function registerSecurity(app) {
   const dummyHash = bcrypt.hashSync(crypto.randomBytes(12).toString('hex'), 12);
 
   const ready = pool.query(`
+    SELECT pg_advisory_xact_lock(2147483000, 42);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_valid_after TIMESTAMPTZ;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT true;
     CREATE TABLE IF NOT EXISTS security_events(id BIGSERIAL PRIMARY KEY,kind TEXT NOT NULL,email TEXT NOT NULL DEFAULT '',ip TEXT NOT NULL DEFAULT '',detail TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now());
