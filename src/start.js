@@ -26,6 +26,30 @@ pg.Pool.prototype.query = function patchedQuery(config, ...rest) {
   return originalQuery.call(this, config, ...rest);
 };
 
+// Cloudflare Workers cannot reuse a socket opened in one request from another request.
+// Hyperdrive does the real pooling, so each query/transaction gets its own short-lived client.
+if (process.env.CLOUDFLARE_WORKER === 'true') {
+  const { Client } = pg;
+  const open = async () => {
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    return client;
+  };
+  pg.Pool.prototype.query = async function workerQuery(config, ...rest) {
+    const client = await open();
+    try {
+      return await client.query(config, ...rest);
+    } finally {
+      await client.end().catch(() => {});
+    }
+  };
+  pg.Pool.prototype.connect = async function workerConnect() {
+    const client = await open();
+    client.release = () => { client.end().catch(() => {}); };
+    return client;
+  };
+}
+
 const originalListen = express.application.listen;
 express.application.listen = function patchedListen(...args) {
   express.application.listen = originalListen;
