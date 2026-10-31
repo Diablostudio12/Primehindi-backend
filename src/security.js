@@ -35,26 +35,19 @@ export function registerSecurity(app) {
   pool.on('error', (e) => console.error('[security] pool error', e.message));
   const dummyHash = bcrypt.hashSync(crypto.randomBytes(12).toString('hex'), 12);
 
-  const ready = pool.query(`
-    SELECT pg_advisory_xact_lock(2147483000, 42);
-    ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_valid_after TIMESTAMPTZ;
-    ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT true;
-    CREATE TABLE IF NOT EXISTS security_events(id BIGSERIAL PRIMARY KEY,kind TEXT NOT NULL,email TEXT NOT NULL DEFAULT '',ip TEXT NOT NULL DEFAULT '',detail TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now());
-    CREATE INDEX IF NOT EXISTS security_events_created_idx ON security_events(created_at DESC);
-    DELETE FROM security_events WHERE created_at < now() - interval '90 days';
-  `).catch((e) => console.error('[security] migration failed:', e.message));
+  // No schema changes at request startup. Production schema is managed separately.
+  const ready = Promise.resolve();
 
   function logEvent(kind, email, ip, detail = '') {
-    console.warn('[security]', kind, email || '-', ip || '-', detail);
-    pool.query('insert into security_events(kind,email,ip,detail) values($1,$2,$3,$4)',
-      [kind, String(email || '').slice(0, 254), String(ip || '').slice(0, 64), String(detail).slice(0, 300)]).catch(() => {});
+    // Keep security telemetry in platform logs until the optional security_events table is approved.
+    console.warn('[security]', kind, email || '-', ip || '-', String(detail).slice(0, 300));
   }
 
   const userCache = new Map();
   async function loadUser(id) {
     const hit = userCache.get(id);
     if (hit && Date.now() - hit.at < 15000) return hit.row;
-    const { rows } = await pool.query('select id,email,role,is_banned,tokens_valid_after from users where id=$1', [id]);
+    const { rows } = await pool.query('select id,email,role,is_banned from users where id=$1', [id]);
     const row = rows[0] || null;
     if (userCache.size > 5000) userCache.clear();
     userCache.set(id, { at: Date.now(), row });
@@ -71,19 +64,19 @@ export function registerSecurity(app) {
   // ---- login failure tracking (in memory) ----
   const fails = new Map();
   const forgotByEmail = new Map();
-  const lockedUntil = (key) => { const s = fails.get(key); return s && s.lockedUntil > Date.now() ? s.lockedUntil : 0; };
+  const lockedUntil = (key) => {
+    const s = fails.get(key);
+    if (s && Date.now() - s.first > WINDOW_MS && s.lockedUntil < Date.now()) { fails.delete(key); return 0; }
+    return s && s.lockedUntil > Date.now() ? s.lockedUntil : 0;
+  };
   function noteFail(key, limit) {
     const now = Date.now();
     let s = fails.get(key);
     if (!s || now - s.first > WINDOW_MS) { s = { n: 0, first: now, lockedUntil: 0 }; fails.set(key, s); }
     s.n++;
     if (s.n >= limit) s.lockedUntil = now + LOCK_MS;
+    if (fails.size > 5000) fails.clear();
   }
-  setInterval(() => {
-    const now = Date.now();
-    for (const [k, s] of fails) if (now - s.first > WINDOW_MS && s.lockedUntil < now) fails.delete(k);
-    for (const [k, s] of forgotByEmail) if (now - s.first > 3600000) forgotByEmail.delete(k);
-  }, 10 * 60 * 1000).unref();
 
   const limiter = (windowMs, limit, message) => rateLimit({ windowMs, limit, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: message } });
   const forgotLimiter = limiter(3600000, 8, 'Too many reset requests. Please try again later.');
@@ -132,9 +125,6 @@ export function registerSecurity(app) {
       const u = await loadUser(payload.id);
       if (!u) return res.status(401).json({ error: 'Unauthorized' });
       if (u.is_banned && u.role === 'user') return res.status(403).json({ error: 'This account has been suspended' });
-      if (u.tokens_valid_after && payload.iat < Math.floor(new Date(u.tokens_valid_after).getTime() / 1000)) {
-        return res.status(401).json({ error: 'Session expired. Please sign in again.' });
-      }
       if (req.originalUrl.startsWith('/api/admin') && payload.iat && Math.floor(Date.now() / 1000) - payload.iat > STAFF_SESSION_SECONDS) {
         return res.status(401).json({ error: 'Staff session expired. Please sign in again.' });
       }
@@ -201,60 +191,10 @@ export function registerSecurity(app) {
     try {
       if (await staffOf(email)) return res.status(409).json({ error: 'Email already registered' });
     } catch (e) { console.error('[security] register gate error:', e.message); }
-    res.on('finish', () => {
-      if (res.statusCode === 201) pool.query('update users set email_verified=false where email=$1', [email]).catch(() => {});
-    });
     next();
   });
 
-  // Google sign-in: an unverified, password-registered account with the same email is
-  // taken over by the real owner (password rotated, old sessions revoked).
-  post.post('/api/auth/google', (req, res, next) => {
-    const orig = res.json.bind(res);
-    res.json = (body) => {
-      const u = body && body.user;
-      if (res.statusCode < 400 && u && u.id && u.email) {
-        (async () => {
-          try {
-            const r = await pool.query('select email_verified from users where id=$1', [u.id]);
-            if (r.rows[0] && r.rows[0].email_verified === false) {
-              const h = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
-              await pool.query("update users set password_hash=$1,email_verified=true,tokens_valid_after=now()-interval '2 seconds' where id=$2", [h, u.id]);
-              userCache.delete(u.id);
-              logEvent('google_claimed_unverified_account', u.email, req.ip);
-            }
-          } catch (e) { console.error('[security] google hook error:', e.message); }
-        })().finally(() => orig(body));
-        return res;
-      }
-      return orig(body);
-    };
-    next();
-  });
-
-  // Password reset / invite accept: revoke all older sessions, mark email verified.
-  post.post('/api/auth/reset-password', (req, res, next) => {
-    res.on('finish', () => {
-      if (res.statusCode !== 200) return;
-      const raw = String(req.body?.token || '');
-      if (!/^[a-f0-9]{64}$/i.test(raw)) return;
-      const h = crypto.createHash('sha256').update(raw).digest('hex');
-      pool.query('update users set tokens_valid_after=now(),email_verified=true where id=(select user_id from password_resets where token_hash=$1) returning id', [h])
-        .then((r) => { if (r.rows[0]) userCache.delete(r.rows[0].id); })
-        .catch((e) => console.error('[security] reset hook error:', e.message));
-    });
-    next();
-  });
-  post.post('/api/auth/team-invite/accept', (req, res, next) => {
-    res.on('finish', () => {
-      if (res.statusCode !== 200) return;
-      const email = String(req.body?.email || '').trim().toLowerCase();
-      pool.query('update users set tokens_valid_after=now(),email_verified=true where lower(email)=$1 returning id', [email])
-        .then((r) => { if (r.rows[0]) userCache.delete(r.rows[0].id); })
-        .catch((e) => console.error('[security] invite hook error:', e.message));
-    });
-    next();
-  });
+  // Password-reset and invite handlers run in server.js; no optional schema columns are assumed.
 
   // Forgot password: per-email throttle (generic reply) + per-IP limiter.
   post.post('/api/auth/forgot-password', forgotLimiter, (req, res, next) => {
@@ -268,11 +208,9 @@ export function registerSecurity(app) {
   });
 
   // "Sign out from all devices".
-  post.post('/api/auth/logout-all', async (req, res) => {
+  post.post('/api/auth/logout-all', (req, res) => {
     if (!req.secUser) return res.status(401).json({ error: 'Unauthorized' });
-    await pool.query('update users set tokens_valid_after=now() where id=$1', [req.secUser.id]);
-    userCache.delete(req.secUser.id);
-    res.json({ message: 'Signed out from all devices.' });
+    return res.status(501).json({ error: 'Sign out from all devices requires the optional session-revocation schema.' });
   });
 
   // Make ban/unban effective immediately.
