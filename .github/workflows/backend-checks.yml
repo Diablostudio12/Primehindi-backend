@@ -1,6 +1,9 @@
 name: Backend checks
 
 on:
+  push:
+    branches:
+      - cloudflare-worker-migration
   pull_request:
     branches:
       - main
