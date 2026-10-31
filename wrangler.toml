@@ -1,4 +1,4 @@
-name = "prime-hindi-api-staging"
+name = "prime-hindi-edge"
 main = "src/worker.js"
 compatibility_date = "2026-10-31"
 compatibility_flags = ["nodejs_compat"]
@@ -6,7 +6,7 @@ workers_dev = true
 
 [[hyperdrive]]
 binding = "HYPERDRIVE"
-id = "8511260fce6f406c9e57b2e7778d7123"
+id = "bb107ac35cda4ac7b04f675a5dcd3f5d"
 
 [observability]
 enabled = true
