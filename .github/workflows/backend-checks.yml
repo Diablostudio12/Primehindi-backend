@@ -1,6 +1,9 @@
 name: Backend checks
 
 on:
+  push:
+    branches:
+      - cloudflare-worker-migration
   pull_request:
     branches:
       - main
@@ -17,5 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Validate Cloudflare Worker bundle
+      - name: Validate production Worker bundle
         run: npx --yes wrangler@4.156.0 deploy --dry-run --config wrangler.toml
+      - name: Validate staging Worker bundle
+        run: npx --yes wrangler@4.156.0 deploy --dry-run --config wrangler.staging.toml
