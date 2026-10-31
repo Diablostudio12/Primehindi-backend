@@ -1,0 +1,11 @@
+name = "prime-hindi-api-staging"
+main = "src/worker.js"
+compatibility_date = "2026-10-31"
+workers_dev = true
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "8511260fce6f406c9e57b2e7778d7123"
+
+[observability]
+enabled = true
