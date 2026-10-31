@@ -46,20 +46,24 @@ express.application.listen = function patchedListen(...args) {
   } catch (e) {
     console.error('Engagement feature failed to load:', e.message);
   }
-  try {
-    registerAdult(this);
-  } catch (e) {
-    console.error('18+ feature failed to load:', e.message);
-  }
-  try {
-    registerManga(this);
-  } catch (e) {
-    console.error('Manga feature failed to load:', e.message);
-  }
-  try {
-    registerDownloads(this);
-  } catch (e) {
-    console.error('Download feature failed to load:', e.message);
+  if (process.env.CLOUDFLARE_WORKER !== 'true') {
+    try {
+      registerAdult(this);
+    } catch (e) {
+      console.error('18+ feature failed to load:', e.message);
+    }
+    try {
+      registerManga(this);
+    } catch (e) {
+      console.error('Manga feature failed to load:', e.message);
+    }
+    try {
+      registerDownloads(this);
+    } catch (e) {
+      console.error('Download feature failed to load:', e.message);
+    }
+  } else {
+    console.warn('Adult, manga and download routes are paused on Cloudflare until their missing Neon schema changes are approved.');
   }
   try {
     registerAccount(this);
