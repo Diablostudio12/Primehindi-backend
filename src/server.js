@@ -342,7 +342,7 @@ app.use((err, req, res, next) => {
 });
 if (process.env.CLOUDFLARE_WORKER === 'true') {
   // The existing Neon schema is managed separately. Worker startup must never run DDL or seed data.
-  await pool.query('SELECT 1');
+  // Database I/O must happen inside a request context in Workers; /api/health performs the live probe.
   app.listen(3000);
 } else {
   init().then(()=>app.listen(process.env.PORT||3000,'0.0.0.0')).catch(e=>{console.error('Startup failed',e);process.exit(1)});
