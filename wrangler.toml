@@ -1,6 +1,7 @@
 name = "prime-hindi-api-staging"
 main = "src/worker.js"
 compatibility_date = "2026-10-31"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 [[hyperdrive]]
