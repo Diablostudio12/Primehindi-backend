@@ -14,22 +14,24 @@ export function registerEngagement(app) {
     max: 3
   });
 
-  const ready = pool.query(`
-    SELECT pg_advisory_xact_lock(2147483000, 42);
-    ALTER TABLE comments ADD COLUMN IF NOT EXISTS episode_id INT REFERENCES episodes(id) ON DELETE CASCADE;
-    CREATE INDEX IF NOT EXISTS comments_anime_episode_idx ON comments(anime_id, episode_id);
-    CREATE TABLE IF NOT EXISTS reviews(
-      id SERIAL PRIMARY KEY,
-      user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      anime_id INT NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
-      rating INT NOT NULL CHECK(rating BETWEEN 1 AND 5),
-      content TEXT NOT NULL DEFAULT '',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      UNIQUE(user_id, anime_id)
-    );
-    CREATE INDEX IF NOT EXISTS reviews_anime_idx ON reviews(anime_id);
-  `);
+  const ready = process.env.CLOUDFLARE_WORKER === 'true'
+    ? Promise.resolve()
+    : pool.query(`
+        SELECT pg_advisory_xact_lock(2147483000, 42);
+        ALTER TABLE comments ADD COLUMN IF NOT EXISTS episode_id INT REFERENCES episodes(id) ON DELETE CASCADE;
+        CREATE INDEX IF NOT EXISTS comments_anime_episode_idx ON comments(anime_id, episode_id);
+        CREATE TABLE IF NOT EXISTS reviews(
+          id SERIAL PRIMARY KEY,
+          user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          anime_id INT NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          rating INT NOT NULL CHECK(rating BETWEEN 1 AND 5),
+          content TEXT NOT NULL DEFAULT '',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE(user_id, anime_id)
+        );
+        CREATE INDEX IF NOT EXISTS reviews_anime_idx ON reviews(anime_id);
+      `);
   ready.catch((e) => console.error('Engagement migration failed:', e.message));
 
   const wrap = (fn) => async (req, res) => {
