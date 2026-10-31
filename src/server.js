@@ -4,7 +4,6 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import pg from 'pg';
 import crypto from 'node:crypto';
-import nodemailer from 'nodemailer';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import net from 'node:net';
@@ -341,4 +340,10 @@ app.use((err, req, res, next) => {
   console.error('Unhandled request error', { path: req.path, method: req.method, message: err?.message || 'Unknown error' });
   return res.status(500).json({error:'Internal server error'});
 });
-init().then(()=>app.listen(process.env.PORT||3000,'0.0.0.0')).catch(e=>{console.error('Startup failed',e);process.exit(1)});
+if (process.env.CLOUDFLARE_WORKER === 'true') {
+  // The existing Neon schema is managed separately. Worker startup must never run DDL or seed data.
+  await pool.query('SELECT 1');
+  app.listen(3000);
+} else {
+  init().then(()=>app.listen(process.env.PORT||3000,'0.0.0.0')).catch(e=>{console.error('Startup failed',e);process.exit(1)});
+}
