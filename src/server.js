@@ -9,11 +9,15 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import net from 'node:net';
 const {Pool}=pg; const app=express();
+// Browser requests may arrive through the Vercel-hosted frontend proxy.
+// Keep the legacy Railway origin for compatibility, and allow the current
+// production Vercel frontend origin. FRONTEND_URL can add further explicit origins.
 const allowedOrigins = new Set(
-  (process.env.FRONTEND_URL || 'https://primordialstreams.up.railway.app')
+  (process.env.FRONTEND_URL || '')
     .split(',').map((value) => value.trim()).filter(Boolean)
 );
 allowedOrigins.add('https://primordialstreams.up.railway.app');
+allowedOrigins.add('https://prime-hindiweb.vercel.app');
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
