@@ -23,20 +23,23 @@ export function registerStudios(app) {
     max: 3
   });
 
-  const ready = pool.query(`
-    SELECT pg_advisory_xact_lock(2147483000, 42);
-    CREATE TABLE IF NOT EXISTS studios(
-      id SERIAL PRIMARY KEY,
-      name TEXT NOT NULL,
-      slug TEXT UNIQUE NOT NULL,
-      logo_url TEXT NOT NULL DEFAULT '',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    );
-    ALTER TABLE anime ADD COLUMN IF NOT EXISTS studio_id INT REFERENCES studios(id) ON DELETE SET NULL;
-    CREATE INDEX IF NOT EXISTS anime_studio_idx ON anime(studio_id);
-  `);
+  const ready = process.env.CLOUDFLARE_WORKER === 'true'
+    ? Promise.resolve()
+    : pool.query(`
+        SELECT pg_advisory_xact_lock(2147483000, 42);
+        CREATE TABLE IF NOT EXISTS studios(
+          id SERIAL PRIMARY KEY,
+          name TEXT NOT NULL,
+          slug TEXT UNIQUE NOT NULL,
+          logo_url TEXT NOT NULL DEFAULT '',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        ALTER TABLE anime ADD COLUMN IF NOT EXISTS studio_id INT REFERENCES studios(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS anime_studio_idx ON anime(studio_id);
+      `);
   ready.catch((e) => console.error('Studios migration failed:', e.message));
 
+  if (process.env.CLOUDFLARE_WORKER !== 'true') {
   // One-time cleanup of untouched demo anime that used to be re-seeded on every start.
   // Only exact placeholder rows (no poster/banner, default text, no episodes/comments) are removed.
   const demoSlugs = ["Dragon's Oath","Midnight Case","Sparkle Stage","Shadow Ninja","Royal Hearts","Titan Fall","Tea Time","Glimmer Woods","Ring King","Crimson Lord","Unit Seven","Sun Spike","Neon Protocol","Starlight Academy","Tower of Spells"]
@@ -52,6 +55,8 @@ export function registerStudios(app) {
     [demoSlugs]
   )).then((r) => { if (r.rowCount) console.log('Removed ' + r.rowCount + ' untouched demo anime:', r.rows.map((x) => x.title).join(', ')); })
     .catch((e) => console.error('Demo cleanup skipped:', e.message));
+
+  }
 
   const wrap = (fn) => async (req, res) => {
     try {
