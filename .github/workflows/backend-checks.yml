@@ -18,4 +18,4 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Validate Cloudflare Worker bundle
-        run: npx --yes wrangler@4.68.0 deploy --dry-run --config wrangler.toml
+        run: npx --yes wrangler@4.156.0 deploy --dry-run --config wrangler.toml
