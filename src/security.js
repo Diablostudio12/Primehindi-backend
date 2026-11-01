@@ -13,7 +13,13 @@ const OWNER_EMAIL = 'primordialdubbers@gmail.com';
 const STAFF_SESSION_SECONDS = 12 * 60 * 60;
 const WINDOW_MS = 15 * 60 * 1000;
 const LOCK_MS = 15 * 60 * 1000;
-const BIG_BODY = [/^\/api\/me$/, /^\/api\/admin\/(anime|studios)(\/\d+)?$/, /^\/api\/admin\/branding$/];
+// Routes that carry base64 images/PDFs (staff-only except /api/me). Everything else stays at 64 KB.
+const BIG_BODY = [
+  /^\/api\/me$/,
+  /^\/api\/admin\/(anime|studios|episodes)(\/\d+)?$/,
+  /^\/api\/admin\/branding$/,
+  /^\/api\/admin\/manga(\/\d+(\/chapters)?)?$/
+];
 const GENERIC_FORGOT = { message: 'If an account exists for that email, a password reset link will be sent.' };
 
 function mountAt(app, router, finder) {
