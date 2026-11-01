@@ -44,6 +44,17 @@ app.use((req, res, next) => {
   }
   next();
 });
+// Cloudflare Workers do not expose Node's socket.remoteAddress. Populate Express req.ip
+// from Cloudflare's edge-generated client IP before express-rate-limit runs.
+app.use((req, res, next) => {
+  if (!req.ip) {
+    const clientIp = req.headers['cf-connecting-ip'];
+    if (typeof clientIp === 'string' && net.isIP(clientIp)) {
+      Object.defineProperty(req, 'ip', { value: clientIp, configurable: true, enumerable: true });
+    }
+  }
+  next();
+});
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false,
   message: { error: 'Too many requests. Please try again later.' }
