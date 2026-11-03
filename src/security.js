@@ -100,14 +100,29 @@ export function registerSecurity(app) {
   // =================== PRE router (before body parsing / rate limits) ===================
   const pre = express.Router();
 
-  // Real client IP forwarded by the trusted web proxy (shared secret required).
+  // Real client IP, always a non-empty string. Cloudflare Workers expose no socket address, and
+  // express-rate-limit crashes (hash.update(undefined) -> HTTP 500) when its key is undefined.
+  // Order: IP forwarded by the trusted web proxy (shared secret required), then Cloudflare's
+  // edge header, then Express' own value, then a fixed placeholder (one shared, stricter bucket).
+  const IP_SHAPE = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:.]{2,45})$/i;
+  const okIp = (v) => typeof v === 'string' && v.length <= 45 && (net.isIP(v) > 0 || IP_SHAPE.test(v));
   pre.use((req, res, next) => {
+    let ip = '';
     const secret = process.env.PROXY_SHARED_SECRET;
     const sent = req.headers['x-pdi-proxy-secret'];
     if (secret && typeof sent === 'string' && safeEqual(sent, secret)) {
-      const ip = String(req.headers['x-pdi-client-ip'] || '').trim();
-      if (net.isIP(ip)) Object.defineProperty(req, 'ip', { value: ip, configurable: true, enumerable: true });
+      const c = String(req.headers['x-pdi-client-ip'] || '').trim();
+      if (okIp(c)) ip = c;
     }
+    if (!ip) {
+      const c = String(req.headers['cf-connecting-ip'] || '').trim();
+      if (okIp(c)) ip = c;
+    }
+    if (!ip) {
+      try { ip = String(req.ip || ''); } catch { ip = ''; }
+    }
+    if (!ip) ip = 'unknown';
+    Object.defineProperty(req, 'ip', { value: ip, configurable: true, enumerable: true });
     next();
   });
 
