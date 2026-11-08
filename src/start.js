@@ -70,25 +70,20 @@ express.application.listen = function patchedListen(...args) {
   } catch (e) {
     console.error('Engagement feature failed to load:', e.message);
   }
-  if (process.env.CLOUDFLARE_WORKER !== 'true') {
-    try {
-      registerAdult(this);
-    } catch (e) {
-      console.error('18+ feature failed to load:', e.message);
-    }
-    try {
-      registerManga(this);
-    } catch (e) {
-      console.error('Manga feature failed to load:', e.message);
-    }
-    try {
-      registerDownloads(this);
-    } catch (e) {
-      console.error('Download feature failed to load:', e.message);
-    }
-  } else {
-    console.warn('Adult, manga and download routes are paused on Cloudflare until their missing Neon schema changes are approved.');
+  // Manga tables are present in the production Neon main branch. The feature also
+  // creates any missing tables idempotently, so it is safe to register on Workers.
+  try {
+    registerManga(this);
+  } catch (e) {
+    console.error('Manga feature failed to load:', e.message);
   }
+  // Download permission is an additive column migration and is supported on Workers.
+  try {
+    registerDownloads(this);
+  } catch (e) {
+    console.error('Download feature failed to load:', e.message);
+  }
+  // Adult content remains disabled on the public Worker; do not expose 18+ material.
   try {
     registerAccount(this);
   } catch (e) {
