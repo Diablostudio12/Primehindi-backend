@@ -20,7 +20,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Validate production Worker bundle
-        run: npx --yes wrangler@4.156.0 deploy --dry-run --config wrangler.toml
+      - name: Build production Worker bundle
+        run: npx --yes wrangler@4.156.0 deploy --dry-run --outdir dist --config wrangler.toml
+      - name: Upload production Worker bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: prime-hindi-worker-bundle
+          path: dist/
+          if-no-files-found: error
       - name: Validate staging Worker bundle
         run: npx --yes wrangler@4.156.0 deploy --dry-run --config wrangler.staging.toml
