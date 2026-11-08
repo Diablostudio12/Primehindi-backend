@@ -248,7 +248,32 @@ app.post('/api/admin/studios',admin,async(req,res)=>{const c=cleanStudio(req.bod
 app.put('/api/admin/studios/:id',admin,async(req,res)=>{const c=cleanStudio(req.body);if(c.error)return res.status(400).json({error:c.error});const id=Number(req.params.id);if(!Number.isInteger(id)||id<1)return res.sendStatus(404);const{rows}=await pool.query('update studios set name=$1,logo_url=coalesce($2,logo_url),website_url=coalesce($3,website_url) where id=$4 returning id,name,slug,logo_url,website_url,created_at',[c.name,c.logo===undefined?null:c.logo,c.website===undefined?null:c.website,id]);if(!rows[0])return res.sendStatus(404);res.json(rows[0])});
 app.get('/api/site-settings',async(req,res)=>{const{rows}=await pool.query('select site_name,announcement,social_links,footer_text,seo_title,seo_description,maintenance_mode from site_settings where id=1');res.json(rows[0]||{site_name:'Primordial Streams',announcement:'',social_links:{},footer_text:'',seo_title:'Primordial Streams',seo_description:'',maintenance_mode:false})});
 app.get('/api/branding',async(req,res)=>{const{rows}=await pool.query('select logo_url from branding where id=1');res.json({logoUrl:rows[0]?.logo_url||'/assets/logo.jpg'})});
-app.get('/api/admin/anime-lookup',admin,async(req,res)=>{const q=String(req.query.q||'').trim().slice(0,160);if(!q)return res.status(400).json({error:'Enter an anime title to search.'});try{const upstream=await fetch('https://api.tenrai.org/v1/anime?q='+encodeURIComponent(q)+'&limit=1',{headers:{Accept:'application/json','User-Agent':'PrimeHindiAdmin/1.0'},signal:AbortSignal.timeout(20000)});if(upstream.status===429)return res.status(429).json({error:'Anime metadata service is rate-limiting searches. Wait a few seconds before trying again.'});if(!upstream.ok)return res.status(502).json({error:'Anime metadata service returned HTTP '+upstream.status+'. Please retry shortly.'});const payload=await upstream.json();const data=Array.isArray(payload.data)?payload.data.slice(0,1):[];return res.json({data})}catch(e){const timeout=e?.name==='TimeoutError'||e?.name==='AbortError';console.error('Anime metadata lookup failed:',e?.message||e);return res.status(timeout?504:502).json({error:timeout?'Anime metadata service took too long to respond (20-second limit). Please try again.':'Could not connect to the anime metadata service from the server. Please retry shortly.'})}});
+app.get('/api/admin/anime-lookup',admin,async(req,res)=>{
+  const q=String(req.query.q||'').trim().slice(0,160);
+  if(!q)return res.status(400).json({error:'Enter an anime title to search.'});
+  try{
+    const upstream=await fetch('https://api.jikan.moe/v4/anime?q='+encodeURIComponent(q)+'&limit=1&sfw=true',{
+      headers:{Accept:'application/json','User-Agent':'PrimeHindiAdmin/1.0'},
+      signal:AbortSignal.timeout(15000)
+    });
+    if(upstream.status===429)return res.status(429).json({error:'Jikan is rate-limiting searches. Wait a few seconds before trying again.'});
+    if(!upstream.ok)return res.status(502).json({error:'Anime metadata service returned HTTP '+upstream.status+'. Please retry shortly.'});
+    const payload=await upstream.json();
+    const data=Array.isArray(payload.data)?payload.data.slice(0,1):[];
+    const first=data[0];
+    const genres=(first?.genres||[]).map(g=>String(g.name||'').toLowerCase());
+    const rating=String(first?.rating||'').toLowerCase();
+    if(first&&(genres.some(g=>g==='hentai'||g==='erotica')||rating.startsWith('rx'))) {
+      return res.status(422).json({error:'This title is not eligible for the public catalog.'});
+    }
+    return res.json({data});
+  }catch(e){
+    const timeout=e?.name==='TimeoutError'||e?.name==='AbortError';
+    console.error('Anime metadata lookup failed:',e?.message||e);
+    return res.status(timeout?504:502).json({error:timeout?'Anime metadata service took too long to respond (15-second limit). Please try again.':'Could not connect to Jikan. Please retry shortly.'});
+  }
+});
+
 app.get('/api/admin/anime',admin,async(req,res)=>{const{rows}=await pool.query('select a.*,(select count(*)::int from episodes e where e.anime_id=a.id) episode_count from anime a order by is_exclusive desc,created_at desc');res.json(rows)});
 app.get('/api/admin/users',admin,async(req,res)=>{const q=String(req.query.q||'').trim();const{rows}=await pool.query(`select id,display_name,email,role,created_at,avatar_url,last_login,is_banned from users where role='user' ${q?'and (display_name ilike $1 or email ilike $1)':''} order by created_at desc`,q?[`%${q}%`]:[]);res.json(rows)});
 app.get('/api/admin/users/:id',admin,async(req,res)=>{const{rows}=await pool.query("select id,display_name,email,role,created_at,avatar_url,last_login,is_banned from users where id=$1 and role='user'",[req.params.id]);if(!rows[0])return res.sendStatus(404);res.json(rows[0])});
