@@ -28,6 +28,9 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({
   origin(origin, callback) {
     if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+    if (/^https:\/\/[a-zA-Z0-9.-]+\.(workers\.dev|pages\.dev|vercel\.app|netlify\.app|zeabur\.app)$/.test(origin)) {
+      return callback(null, true);
+    }
     return callback(new Error('Origin not allowed by CORS'));
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
