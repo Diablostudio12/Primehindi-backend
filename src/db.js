@@ -17,7 +17,8 @@ if (dbUrl && !dbUrl.includes('${{Postgres.DATABASE_URL}}') && (dbUrl.startsWith(
 } else {
   console.log('[DB] No remote DATABASE_URL configured. Initializing Embedded PGlite (PostgreSQL WASM)...');
   const { PGlite } = await import('@electric-sql/pglite');
-  const dataDir = path.resolve('./data/primehindi_db');
+  const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL);
+  const dataDir = isServerless ? path.resolve('/tmp/primehindi_db') : path.resolve('./data/primehindi_db');
   fs.mkdirSync(dataDir, { recursive: true });
 
   const pglite = new PGlite(dataDir);

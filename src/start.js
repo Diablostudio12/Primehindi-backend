@@ -9,6 +9,45 @@ import { registerManga } from './manga.js';
 import { registerDownloads } from './downloads.js';
 import { registerAccount } from './account.js';
 
+export function mountAllFeatures(targetApp) {
+  try {
+    registerSecurity(targetApp);
+  } catch (e) {
+    console.error('SECURITY LAYER FAILED TO LOAD; refusing to start:', e.message);
+    throw e;
+  }
+  try {
+    registerStudios(targetApp);
+  } catch (e) {
+    console.error('Studios feature failed to load:', e.message);
+  }
+  try {
+    registerEngagement(targetApp);
+  } catch (e) {
+    console.error('Engagement feature failed to load:', e.message);
+  }
+  try {
+    registerAdult(targetApp);
+  } catch (e) {
+    console.error('18+ feature failed to load:', e.message);
+  }
+  try {
+    registerManga(targetApp);
+  } catch (e) {
+    console.error('Manga feature failed to load:', e.message);
+  }
+  try {
+    registerDownloads(targetApp);
+  } catch (e) {
+    console.error('Download feature failed to load:', e.message);
+  }
+  try {
+    registerAccount(targetApp);
+  } catch (e) {
+    console.error('Account feature failed to load:', e.message);
+  }
+}
+
 const originalListen = express.application.listen;
 express.application.listen = function patchedListen(...args) {
   express.application.listen = originalListen;
@@ -18,36 +57,7 @@ express.application.listen = function patchedListen(...args) {
     console.error('SECURITY LAYER FAILED TO LOAD; refusing to start:', e.message);
     throw e;
   }
-  try {
-    registerStudios(this);
-  } catch (e) {
-    console.error('Studios feature failed to load:', e.message);
-  }
-  try {
-    registerEngagement(this);
-  } catch (e) {
-    console.error('Engagement feature failed to load:', e.message);
-  }
-  try {
-    registerAdult(this);
-  } catch (e) {
-    console.error('18+ feature failed to load:', e.message);
-  }
-  try {
-    registerManga(this);
-  } catch (e) {
-    console.error('Manga feature failed to load:', e.message);
-  }
-  try {
-    registerDownloads(this);
-  } catch (e) {
-    console.error('Download feature failed to load:', e.message);
-  }
-  try {
-    registerAccount(this);
-  } catch (e) {
-    console.error('Account feature failed to load:', e.message);
-  }
+  mountAllFeatures(this);
   return originalListen.apply(this, args);
 };
 
