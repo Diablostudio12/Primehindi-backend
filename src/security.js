@@ -5,7 +5,7 @@ import net from 'node:net';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import pg from 'pg';
+import { pool } from './db.js';
 import rateLimit from 'express-rate-limit';
 import { safeEqual, emailOk, passwordProblem, scanUrls, csvCell } from './security-helpers.js';
 
@@ -33,12 +33,6 @@ function mountAt(app, router, finder) {
 }
 
 export function registerSecurity(app) {
-  const pool = new pg.Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
-    max: 3
-  });
-  pool.on('error', (e) => console.error('[security] pool error', e.message));
   const dummyHash = bcrypt.hashSync(crypto.randomBytes(12).toString('hex'), 12);
 
   const ready = pool.query(`

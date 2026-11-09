@@ -1,14 +1,9 @@
 // 18+ content (additive): anime.is_adult column, public filtering, admin/editor flag saving.
 // Registered from start.js right before the main server starts listening.
 // Public API hides adult anime unless the request has ?adult=1 (the site's 18+ toggle).
-import pg from 'pg';
+import { pool } from './db.js';
 
 export function registerAdult(app) {
-  const pool = new pg.Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
-    max: 2
-  });
 
   const ready = pool.query('SELECT pg_advisory_xact_lock(2147483000, 42); ALTER TABLE anime ADD COLUMN IF NOT EXISTS is_adult BOOLEAN NOT NULL DEFAULT false');
   ready.catch((e) => console.error('18+ migration failed:', e.message));

@@ -1,14 +1,8 @@
 // Additive account statistics endpoint. Reuses existing users/watchlist/progress tables.
-import pg from 'pg';
 import jwt from 'jsonwebtoken';
+import { pool } from './db.js';
 
 export function registerAccount(app) {
-  const pool = new pg.Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
-    max: 2
-  });
-  pool.on('error', (error) => console.error('[account] pool error:', error.message));
 
   app.get('/api/me/stats', async (req, res) => {
     let payload;

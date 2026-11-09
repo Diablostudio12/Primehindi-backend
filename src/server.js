@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import bcrypt from 'bcryptjs';
@@ -8,6 +9,7 @@ import nodemailer from 'nodemailer';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import net from 'node:net';
+import { pool } from './db.js';
 const {Pool}=pg; const app=express();
 // Browser requests may arrive through the Vercel-hosted frontend proxy.
 // Allow the current production Vercel frontend origin. FRONTEND_URL can add further explicit origins.
@@ -16,7 +18,10 @@ const allowedOrigins = new Set(
     .split(',').map((value) => value.trim()).filter(Boolean)
 );
 allowedOrigins.add('https://prime-hindiweb.vercel.app');
-allowedOrigins.add('https://prime-hindiweb.vercel.app');
+allowedOrigins.add('http://localhost:3000');
+allowedOrigins.add('http://localhost:4000');
+allowedOrigins.add('http://127.0.0.1:3000');
+allowedOrigins.add('http://127.0.0.1:4000');
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
@@ -63,7 +68,6 @@ const authLimiter = rateLimit({
 });
 app.use('/api', apiLimiter);
 app.use(['/api/auth/login', '/api/auth/register', '/api/auth/google'], authIpLimiter, authLimiter);
-const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==='true'?{rejectUnauthorized:false}:false});
 const JWT_SECRET=process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32 || JWT_SECRET === 'change-me') {
   throw new Error('JWT_SECRET must be configured with a random secret of at least 32 characters.');
@@ -109,12 +113,15 @@ ALTER TABLE anime ADD COLUMN IF NOT EXISTS studio_id INT REFERENCES studios(id) 
 CREATE INDEX IF NOT EXISTS anime_studio_idx ON anime(studio_id);
 INSERT INTO branding(id,logo_url) VALUES(1,'/assets/logo.jpg') ON CONFLICT(id) DO NOTHING;`);
 const legacyCatalog = [["Dragon's Oath","Fantasy",24,9.2,"#f59e0b","#7c2d12",2022,"completed"],["Midnight Case","Mystery",12,8.9,"#38bdf8","#0f172a",2023,"ongoing"],["Sparkle Stage","Music",13,8.7,"#ec4899","#4c1d95",2024,"ongoing"],["Shadow Ninja","Action",26,8.8,"#6366f1","#0b1020",2025,"ongoing"],["Royal Hearts","Romance",12,8.5,"#f472b6","#581c87",2026,"ongoing"],["Titan Fall","Sci-Fi",25,8.6,"#fb923c","#1e3a8a",2022,"ongoing"],["Tea Time","Slice of Life",12,8.1,"#a16207","#292524",2023,"ongoing"],["Glimmer Woods","Fantasy",13,8.3,"#34d399","#064e3b",2024,"ongoing"],["Ring King","Sports",24,8.4,"#3b82f6","#7f1d1d",2025,"ongoing"],["Crimson Lord","Horror",12,8.7,"#dc2626","#1c0a0a",2026,"ongoing"],["Unit Seven","Sci-Fi",12,8.2,"#2dd4bf","#134e4a",2022,"ongoing"],["Sun Spike","Sports",13,8,"#fbbf24","#0369a1",2023,"ongoing"],["Neon Protocol","Sci-Fi",13,8.9,"#22d3ee","#581c87",2024,"ongoing"],["Starlight Academy","Fantasy",12,8.6,"#c084fc","#1e1b4b",2025,"ongoing"],["Tower of Spells","Fantasy",20,8.5,"#f59e0b","#312e81",2026,"ongoing"]];
-for (const [title, genre, legacyEpisodes, rating, colorA, colorB, year, status] of legacyCatalog) {
-  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  await pool.query(
-    "INSERT INTO anime(title,alt_title,slug,description,poster_url,banner_url,year,genres,rating,type,status,hindi_dub,subtitles,is_exclusive,characters) VALUES($1,'',$2,$3,'','',$4,$5,$6,'series',$7,false,true,false,$8::jsonb) ON CONFLICT(slug) DO NOTHING",
-    [title, slug, "Anime details can be updated from the Admin Portal.", year, [genre], rating, status, JSON.stringify({legacyEpisodes, colorA, colorB})]
-  );
+const existingCount = Number((await pool.query('select count(*)::int as c from anime')).rows[0]?.c || 0);
+if (existingCount === 0) {
+  for (const [title, genre, legacyEpisodes, rating, colorA, colorB, year, status] of legacyCatalog) {
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    await pool.query(
+      "INSERT INTO anime(title,alt_title,slug,description,poster_url,banner_url,year,genres,rating,type,status,hindi_dub,subtitles,is_exclusive,characters) VALUES($1,'',$2,$3,'','',$4,$5,$6,'series',$7,false,true,false,$8::jsonb) ON CONFLICT(slug) DO NOTHING",
+      [title, slug, "Anime details can be updated from the Admin Portal.", year, [genre], rating, status, JSON.stringify({legacyEpisodes, colorA, colorB})]
+    );
+  }
 }
 if(process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){const email=process.env.ADMIN_EMAIL.trim().toLowerCase();const h=await bcrypt.hash(process.env.ADMIN_PASSWORD,12);await pool.query("insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do update set display_name=EXCLUDED.display_name,password_hash=EXCLUDED.password_hash,role='admin'",['PDI Admin',email,h,'admin'])}}
 function token(u){return jwt.sign({id:u.id,role:u.role,email:u.email},JWT_SECRET,{expiresIn:'7d'})}
@@ -341,4 +348,12 @@ app.use((err, req, res, next) => {
   console.error('Unhandled request error', { path: req.path, method: req.method, message: err?.message || 'Unknown error' });
   return res.status(500).json({error:'Internal server error'});
 });
-init().then(()=>app.listen(process.env.PORT||3000,'0.0.0.0')).catch(e=>{console.error('Startup failed',e);process.exit(1)});
+init().then(() => {
+  const port = process.env.PORT || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`[Server] PrimeHindi backend listening on http://localhost:${port}`);
+  });
+}).catch(e => {
+  console.error('Startup failed', e);
+  process.exit(1);
+});

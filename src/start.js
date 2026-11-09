@@ -1,7 +1,6 @@
-// Entry point: loads the existing server unchanged and hooks the security layer and
-// the Studios routes in just before it starts listening (all earlier middleware stays in effect).
+// Entry point: mounts security layer and feature modules onto Express server.
+import 'dotenv/config';
 import express from 'express';
-import pg from 'pg';
 import { registerStudios } from './studios.js';
 import { registerSecurity } from './security.js';
 import { registerEngagement } from './engagement.js';
@@ -10,26 +9,9 @@ import { registerManga } from './manga.js';
 import { registerDownloads } from './downloads.js';
 import { registerAccount } from './account.js';
 
-// The built-in demo catalog used to be re-inserted on every start, so demo anime
-// deleted from the admin panel kept coming back. Skip only that exact seed insert.
-const originalQuery = pg.Pool.prototype.query;
-pg.Pool.prototype.query = function patchedQuery(config, ...rest) {
-  const sql = typeof config === 'string' ? config : config && config.text;
-  if (
-    typeof sql === 'string' &&
-    sql.startsWith('INSERT INTO anime(title,alt_title,slug,description,poster_url,banner_url') &&
-    sql.includes('ON CONFLICT(slug) DO NOTHING') &&
-    JSON.stringify(rest[0] || []).includes('legacyEpisodes')
-  ) {
-    return Promise.resolve({ rows: [], rowCount: 0 });
-  }
-  return originalQuery.call(this, config, ...rest);
-};
-
 const originalListen = express.application.listen;
 express.application.listen = function patchedListen(...args) {
   express.application.listen = originalListen;
-  // Fail closed: never start the public server if the security layer cannot mount.
   try {
     registerSecurity(this);
   } catch (e) {

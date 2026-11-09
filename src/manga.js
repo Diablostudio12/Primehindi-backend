@@ -1,15 +1,13 @@
 // Additive Manga Reading feature. Files are stored in PostgreSQL as small data URLs because this Railway project has no object-storage bucket configured.
 // For large volumes, configure durable object storage before raising the per-file limits.
-import pg from 'pg';
 import jwt from 'jsonwebtoken';
+import { pool } from './db.js';
 
 const OWNER_EMAIL = 'primordialdubbers@gmail.com';
 const MAX_FILE_CHARS = 6 * 1024 * 1024;
 const slugify = (v) => String(v || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0,100) || 'manga';
 
 export function registerManga(app) {
-  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false, max: 3 });
-  pool.on('error', e => console.error('[manga] pool error', e.message));
   const ready = pool.query(`
     SELECT pg_advisory_xact_lock(2147483000, 42);
     CREATE TABLE IF NOT EXISTS manga_titles(

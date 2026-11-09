@@ -1,6 +1,6 @@
 // Studios feature (additive): tables, public API, owner/admin management API.
 // Registered from start.js right before the main server starts listening.
-import pg from 'pg';
+import { pool } from './db.js';
 import jwt from 'jsonwebtoken';
 
 const OWNER_EMAIL = 'primordialdubbers@gmail.com';
@@ -17,12 +17,6 @@ function cleanLogo(v) {
 }
 
 export function registerStudios(app) {
-  const pool = new pg.Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
-    max: 3
-  });
-
   const ready = pool.query(`
     SELECT pg_advisory_xact_lock(2147483000, 42);
     CREATE TABLE IF NOT EXISTS studios(

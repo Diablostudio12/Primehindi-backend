@@ -8,14 +8,15 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.5.15",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
-    "express": "^5.1.0",
-    "jsonwebtoken": "^9.0.2",
-    "pg": "^8.16.3",
     "dotenv": "^16.6.1",
-    "helmet": "^8.1.0",
+    "express": "^5.1.0",
     "express-rate-limit": "^8.1.0",
-    "nodemailer": "^9.1.1"
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^9.1.1",
+    "pg": "^8.16.3"
   }
 }

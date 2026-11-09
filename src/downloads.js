@@ -1,14 +1,9 @@
 // Per-anime download permission (additive): anime.allow_download column, admin/editor flag saving,
 // and the flag exposed on anime reads so the site knows where to show the Download button.
 // Registered from start.js right before the main server starts listening.
-import pg from 'pg';
+import { pool } from './db.js';
 
 export function registerDownloads(app) {
-  const pool = new pg.Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
-    max: 2
-  });
 
   const ready = pool.query('SELECT pg_advisory_xact_lock(2147483000, 42); ALTER TABLE anime ADD COLUMN IF NOT EXISTS allow_download BOOLEAN NOT NULL DEFAULT false');
   ready.catch((e) => console.error('Download flag migration failed:', e.message));
