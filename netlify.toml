@@ -3,7 +3,6 @@
   publish = "public"
 
 [functions]
-  node_bundler = "esbuild"
   included_files = ["src/**"]
 
 [[redirects]]
