@@ -48,14 +48,21 @@ app.use((req, res, next) => {
       if (net.isIP(ip)) Object.defineProperty(req, 'ip', { value: ip, configurable: true, enumerable: true });
     }
   }
+  if (!req.ip) {
+    const forwarded = String(req.headers['x-forwarded-for'] || req.headers['client-ip'] || '').split(',')[0].trim();
+    const fallbackIp = net.isIP(forwarded) ? forwarded : '127.0.0.1';
+    Object.defineProperty(req, 'ip', { value: fallbackIp, configurable: true, enumerable: true });
+  }
   next();
 });
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false,
+  validate: { ip: false },
   message: { error: 'Too many requests. Please try again later.' }
 });
 const authIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false,
+  validate: { ip: false },
   message: { error: 'Too many sign-in requests from this network. Please try again shortly.' }
 });
 const authLimiter = rateLimit({
@@ -420,6 +427,9 @@ app.get('/', (req, res) => {
   </div>
 </body>
 </html>`);
+});
+app.get('/.netlify/functions/api', (req, res) => {
+  res.redirect(301, '/');
 });
 
 if (!process.env.NETLIFY && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
