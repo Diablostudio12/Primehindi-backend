@@ -61,4 +61,7 @@ express.application.listen = function patchedListen(...args) {
   return originalListen.apply(this, args);
 };
 
-await import('./server.js');
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isMain) {
+  import('./server.js');
+}
