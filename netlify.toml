@@ -2,9 +2,14 @@
   functions = "netlify/functions"
   publish = "public"
 
+[build.environment]
+  JWT_SECRET = "primehindi_production_super_secure_jwt_secret_key_2026_xyz"
+  NODE_ENV = "production"
+
 [functions]
   node_bundler = "esbuild"
   included_files = ["src/**"]
+  external_node_modules = ["@electric-sql/pglite", "pg"]
 
 [[redirects]]
   from = "/*"
