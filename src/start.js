@@ -1,6 +1,8 @@
 // Entry point: mounts security layer and feature modules onto Express server.
 import 'dotenv/config';
 import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { registerStudios } from './studios.js';
 import { registerSecurity } from './security.js';
 import { registerEngagement } from './engagement.js';
@@ -61,7 +63,6 @@ express.application.listen = function patchedListen(...args) {
   return originalListen.apply(this, args);
 };
 
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
-if (isMain) {
+if (typeof process !== 'undefined' && process.argv && process.argv[1] && process.argv[1].endsWith('start.js')) {
   import('./server.js');
 }

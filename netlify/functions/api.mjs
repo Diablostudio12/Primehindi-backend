@@ -16,7 +16,7 @@ var __export = (target, all) => {
 // src/db.js
 import "dotenv/config";
 import pg from "pg";
-import path2 from "node:path";
+import path from "node:path";
 import fs from "node:fs";
 async function getClient() {
   if (clientPromise) return clientPromise;
@@ -31,7 +31,7 @@ async function getClient() {
     console.log("[DB] Initializing Embedded PGlite (PostgreSQL WASM)...");
     const { PGlite } = await import("@electric-sql/pglite");
     const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL);
-    const dataDir = isServerless ? path2.resolve("/tmp/primehindi_db") : path2.resolve("./data/primehindi_db");
+    const dataDir = isServerless ? path.resolve("/tmp/primehindi_db") : path.resolve("./data/primehindi_db");
     fs.mkdirSync(dataDir, { recursive: true });
     const pglite = new PGlite(dataDir);
     await pglite.waitReady;
@@ -230,19 +230,19 @@ function admin(req, res, next) {
       req.staffEmail = u.email;
       req.staffRole = staff.role;
       req.staffPermissions = staff.permissions || {};
-      const path3 = req.path.replace(/^\/api\/admin/, ""), method = req.method;
-      const ownerOnly = path3.startsWith("/team") || path3.startsWith("/settings") || path3 === "/branding";
+      const path2 = req.path.replace(/^\/api\/admin/, ""), method = req.method;
+      const ownerOnly = path2.startsWith("/team") || path2.startsWith("/settings") || path2 === "/branding";
       if (ownerOnly && staff.role !== "owner") return res.status(403).json({ error: "Owner access required" });
       if (staff.role === "editor") {
-        const allowed = method === "GET" && ["/anime", "/episodes", "/comments", "/schedule", "/whoami", "/anime-lookup"].includes(path3) || path3 === "/anime" && method === "POST" || /^\/anime\/\d+$/.test(path3) && method === "PUT" || (path3 === "/episodes" || path3 === "/episodes/bulk") && method === "POST" || /^\/episodes\/\d+$/.test(path3) && method === "PUT" || /^\/comments\/\d+$/.test(path3) && method === "PATCH";
+        const allowed = method === "GET" && ["/anime", "/episodes", "/comments", "/schedule", "/whoami", "/anime-lookup"].includes(path2) || path2 === "/anime" && method === "POST" || /^\/anime\/\d+$/.test(path2) && method === "PUT" || (path2 === "/episodes" || path2 === "/episodes/bulk") && method === "POST" || /^\/episodes\/\d+$/.test(path2) && method === "PUT" || /^\/comments\/\d+$/.test(path2) && method === "PATCH";
         if (!allowed) return res.status(403).json({ error: "Editor role cannot perform this action" });
-        if (path3.startsWith("/episodes") && ["POST", "PUT"].includes(method) && req.staffPermissions.canUploadEpisodes === false) return res.status(403).json({ error: "Episode upload permission is disabled" });
-        if (path3.startsWith("/comments") && method === "PATCH" && req.staffPermissions.canModerateComments === false) return res.status(403).json({ error: "Comment moderation permission is disabled" });
-        if (path3 === "/anime" && method === "POST" && req.staffPermissions.canEditPosters === false && (req.body.posterUrl || req.body.bannerUrl)) return res.status(403).json({ error: "Poster editing permission is disabled" });
-        if (/^\/anime\/\d+$/.test(path3) && method === "PUT" && req.staffPermissions.canEditPosters === false && (req.body.posterUrl || req.body.bannerUrl)) return res.status(403).json({ error: "Poster editing permission is disabled" });
+        if (path2.startsWith("/episodes") && ["POST", "PUT"].includes(method) && req.staffPermissions.canUploadEpisodes === false) return res.status(403).json({ error: "Episode upload permission is disabled" });
+        if (path2.startsWith("/comments") && method === "PATCH" && req.staffPermissions.canModerateComments === false) return res.status(403).json({ error: "Comment moderation permission is disabled" });
+        if (path2 === "/anime" && method === "POST" && req.staffPermissions.canEditPosters === false && (req.body.posterUrl || req.body.bannerUrl)) return res.status(403).json({ error: "Poster editing permission is disabled" });
+        if (/^\/anime\/\d+$/.test(path2) && method === "PUT" && req.staffPermissions.canEditPosters === false && (req.body.posterUrl || req.body.bannerUrl)) return res.status(403).json({ error: "Poster editing permission is disabled" });
       }
       res.on("finish", () => {
-        if (req.path.startsWith("/api/admin/") && ["POST", "PUT", "PATCH", "DELETE"].includes(method) && res.statusCode < 400) pool.query("insert into admin_activity(actor_email,actor_role,action,method,path,status_code) values($1,$2,$3,$4,$5,$6)", [req.staffEmail, req.staffRole, method + " " + path3, method, path3, res.statusCode]).catch((e) => console.error("Activity log write failed", e.message));
+        if (req.path.startsWith("/api/admin/") && ["POST", "PUT", "PATCH", "DELETE"].includes(method) && res.statusCode < 400) pool.query("insert into admin_activity(actor_email,actor_role,action,method,path,status_code) values($1,$2,$3,$4,$5,$6)", [req.staffEmail, req.staffRole, method + " " + path2, method, path2, res.statusCode]).catch((e) => console.error("Activity log write failed", e.message));
       });
       return next();
     })().catch(next);
@@ -1054,7 +1054,7 @@ SELECT
   }
 });
 
-// netlify/functions/api.js
+// src/lambda.js
 init_server();
 import "dotenv/config";
 import serverless from "serverless-http";
@@ -1787,10 +1787,10 @@ function registerAdult(app2) {
   const truthy = (v) => v === true || v === 1 || v === "1" || String(v).toLowerCase() === "true";
   async function adultLayer(req, res, next) {
     try {
-      const path3 = req.path;
-      const publicList = path3 === "/api/anime";
-      const publicDetail = /^\/api\/anime\/[^/]+$/.test(path3);
-      const studioPage = /^\/api\/studios\/[^/]+$/.test(path3);
+      const path2 = req.path;
+      const publicList = path2 === "/api/anime";
+      const publicDetail = /^\/api\/anime\/[^/]+$/.test(path2);
+      const studioPage = /^\/api\/studios\/[^/]+$/.test(path2);
       if (req.method === "GET" && (publicList || publicDetail || studioPage) && !wantsAdult(req)) {
         await ready.catch(() => {
         });
@@ -1808,7 +1808,7 @@ function registerAdult(app2) {
         };
         return next();
       }
-      if ((req.method === "POST" || req.method === "PUT") && /^\/api\/admin\/anime(\/\d+)?$/.test(path3)) {
+      if ((req.method === "POST" || req.method === "PUT") && /^\/api\/admin\/anime(\/\d+)?$/.test(path2)) {
         const orig = res.json.bind(res);
         res.json = (body) => {
           const b = req.body;
@@ -2035,8 +2035,8 @@ function registerDownloads(app2) {
   const withFlag = (row, m) => row && row.id != null ? { ...row, allow_download: m.get(Number(row.id)) === true } : row;
   async function downloadLayer(req, res, next) {
     try {
-      const path3 = req.path;
-      const isRead = req.method === "GET" && (path3 === "/api/anime" || path3 === "/api/admin/anime" || /^\/api\/anime\/[^/]+$/.test(path3));
+      const path2 = req.path;
+      const isRead = req.method === "GET" && (path2 === "/api/anime" || path2 === "/api/admin/anime" || /^\/api\/anime\/[^/]+$/.test(path2));
       if (isRead) {
         const orig = res.json.bind(res);
         res.json = (body) => {
@@ -2052,7 +2052,7 @@ function registerDownloads(app2) {
         };
         return next();
       }
-      if ((req.method === "POST" || req.method === "PUT") && /^\/api\/admin\/anime(\/\d+)?$/.test(path3)) {
+      if ((req.method === "POST" || req.method === "PUT") && /^\/api\/admin\/anime(\/\d+)?$/.test(path2)) {
         const orig = res.json.bind(res);
         res.json = (body) => {
           const b = req.body;
@@ -2162,12 +2162,11 @@ express3.application.listen = function patchedListen(...args) {
   mountAllFeatures(this);
   return originalListen.apply(this, args);
 };
-var isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
-if (isMain) {
+if (typeof process !== "undefined" && process.argv && process.argv[1] && process.argv[1].endsWith("start.js")) {
   Promise.resolve().then(() => init_server());
 }
 
-// netlify/functions/api.js
+// src/lambda.js
 var cachedHandler;
 var handler = async (event, context) => {
   if (context) {
