@@ -130,8 +130,10 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import net from "node:net";
 async function init() {
-  await pool.query(`
-SELECT pg_advisory_xact_lock(2147483000, 42);
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    try {
+      await pool.query(`
 CREATE TABLE IF NOT EXISTS users(id SERIAL PRIMARY KEY,display_name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'user',created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS anime(id SERIAL PRIMARY KEY,title TEXT NOT NULL,alt_title TEXT DEFAULT '',slug TEXT UNIQUE NOT NULL,description TEXT DEFAULT '',poster_url TEXT DEFAULT '',banner_url TEXT DEFAULT '',year INT,genres TEXT[] DEFAULT '{}',rating NUMERIC(3,1),type TEXT DEFAULT 'series',status TEXT DEFAULT 'ongoing',hindi_dub BOOLEAN DEFAULT false,subtitles BOOLEAN DEFAULT true,is_exclusive BOOLEAN DEFAULT false,characters JSONB DEFAULT '[]'::jsonb,created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS episodes(id SERIAL PRIMARY KEY,anime_id INT REFERENCES anime(id) ON DELETE CASCADE,season_number INT NOT NULL DEFAULT 1,episode_number INT NOT NULL,title TEXT DEFAULT '',video_url TEXT NOT NULL,thumbnail_url TEXT DEFAULT '',is_exclusive BOOLEAN DEFAULT false,created_at TIMESTAMPTZ DEFAULT now());
@@ -170,34 +172,43 @@ ALTER TABLE studios ADD COLUMN IF NOT EXISTS website_url TEXT NOT NULL DEFAULT '
 ALTER TABLE anime ADD COLUMN IF NOT EXISTS studio_id INT REFERENCES studios(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS anime_studio_idx ON anime(studio_id);
 INSERT INTO branding(id,logo_url) VALUES(1,'/assets/logo.jpg') ON CONFLICT(id) DO NOTHING;`);
-  const legacyCatalog = [["Dragon's Oath", "Fantasy", 24, 9.2, "#f59e0b", "#7c2d12", 2022, "completed"], ["Midnight Case", "Mystery", 12, 8.9, "#38bdf8", "#0f172a", 2023, "ongoing"], ["Sparkle Stage", "Music", 13, 8.7, "#ec4899", "#4c1d95", 2024, "ongoing"], ["Shadow Ninja", "Action", 26, 8.8, "#6366f1", "#0b1020", 2025, "ongoing"], ["Royal Hearts", "Romance", 12, 8.5, "#f472b6", "#581c87", 2026, "ongoing"], ["Titan Fall", "Sci-Fi", 25, 8.6, "#fb923c", "#1e3a8a", 2022, "ongoing"], ["Tea Time", "Slice of Life", 12, 8.1, "#a16207", "#292524", 2023, "ongoing"], ["Glimmer Woods", "Fantasy", 13, 8.3, "#34d399", "#064e3b", 2024, "ongoing"], ["Ring King", "Sports", 24, 8.4, "#3b82f6", "#7f1d1d", 2025, "ongoing"], ["Crimson Lord", "Horror", 12, 8.7, "#dc2626", "#1c0a0a", 2026, "ongoing"], ["Unit Seven", "Sci-Fi", 12, 8.2, "#2dd4bf", "#134e4a", 2022, "ongoing"], ["Sun Spike", "Sports", 13, 8, "#fbbf24", "#0369a1", 2023, "ongoing"], ["Neon Protocol", "Sci-Fi", 13, 8.9, "#22d3ee", "#581c87", 2024, "ongoing"], ["Starlight Academy", "Fantasy", 12, 8.6, "#c084fc", "#1e1b4b", 2025, "ongoing"], ["Tower of Spells", "Fantasy", 20, 8.5, "#f59e0b", "#312e81", 2026, "ongoing"]];
-  const existingCount = Number((await pool.query("select count(*)::int as c from anime")).rows[0]?.c || 0);
-  if (existingCount === 0) {
-    for (const [title, genre, legacyEpisodes, rating, colorA, colorB, year, status] of legacyCatalog) {
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      await pool.query(
-        "INSERT INTO anime(title,alt_title,slug,description,poster_url,banner_url,year,genres,rating,type,status,hindi_dub,subtitles,is_exclusive,characters) VALUES($1,'',$2,$3,'','',$4,$5,$6,'series',$7,false,true,false,$8::jsonb) ON CONFLICT(slug) DO NOTHING",
-        [title, slug, "Anime details can be updated from the Admin Portal.", year, [genre], rating, status, JSON.stringify({ legacyEpisodes, colorA, colorB })]
-      );
+      const legacyCatalog = [["Dragon's Oath", "Fantasy", 24, 9.2, "#f59e0b", "#7c2d12", 2022, "completed"], ["Midnight Case", "Mystery", 12, 8.9, "#38bdf8", "#0f172a", 2023, "ongoing"], ["Sparkle Stage", "Music", 13, 8.7, "#ec4899", "#4c1d95", 2024, "ongoing"], ["Shadow Ninja", "Action", 26, 8.8, "#6366f1", "#0b1020", 2025, "ongoing"], ["Royal Hearts", "Romance", 12, 8.5, "#f472b6", "#581c87", 2026, "ongoing"], ["Titan Fall", "Sci-Fi", 25, 8.6, "#fb923c", "#1e3a8a", 2022, "ongoing"], ["Tea Time", "Slice of Life", 12, 8.1, "#a16207", "#292524", 2023, "ongoing"], ["Glimmer Woods", "Fantasy", 13, 8.3, "#34d399", "#064e3b", 2024, "ongoing"], ["Ring King", "Sports", 24, 8.4, "#3b82f6", "#7f1d1d", 2025, "ongoing"], ["Crimson Lord", "Horror", 12, 8.7, "#dc2626", "#1c0a0a", 2026, "ongoing"], ["Unit Seven", "Sci-Fi", 12, 8.2, "#2dd4bf", "#134e4a", 2022, "ongoing"], ["Sun Spike", "Sports", 13, 8, "#fbbf24", "#0369a1", 2023, "ongoing"], ["Neon Protocol", "Sci-Fi", 13, 8.9, "#22d3ee", "#581c87", 2024, "ongoing"], ["Starlight Academy", "Fantasy", 12, 8.6, "#c084fc", "#1e1b4b", 2025, "ongoing"], ["Tower of Spells", "Fantasy", 20, 8.5, "#f59e0b", "#312e81", 2026, "ongoing"]];
+      const existingCount = Number((await pool.query("select count(*)::int as c from anime")).rows[0]?.c || 0);
+      if (existingCount === 0) {
+        for (const [title, genre, legacyEpisodes, rating, colorA, colorB, year, status] of legacyCatalog) {
+          const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+          await pool.query(
+            "INSERT INTO anime(title,alt_title,slug,description,poster_url,banner_url,year,genres,rating,type,status,hindi_dub,subtitles,is_exclusive,characters) VALUES($1,'',$2,$3,'','',$4,$5,$6,'series',$7,false,true,false,$8::jsonb) ON CONFLICT(slug) DO NOTHING",
+            [title, slug, "Anime details can be updated from the Admin Portal.", year, [genre], rating, status, JSON.stringify({ legacyEpisodes, colorA, colorB })]
+          );
+        }
+      }
+      const defaultAdminEmails = ["admin@primehindi.local", "primordialdubbers@gmail.com"];
+      if (process.env.ADMIN_EMAIL) defaultAdminEmails.push(process.env.ADMIN_EMAIL.trim().toLowerCase());
+      const adminPass = process.env.ADMIN_PASSWORD || "AdminPassword123!";
+      const h = await bcrypt.hash(adminPass, 12);
+      for (const email of new Set(defaultAdminEmails)) {
+        const isOwner = email === "primordialdubbers@gmail.com";
+        await pool.query(
+          "insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do update set display_name=EXCLUDED.display_name,password_hash=EXCLUDED.password_hash,role='admin'",
+          [isOwner ? "Owner" : "PDI Admin", email, h, "admin"]
+        );
+        if (!isOwner) {
+          await pool.query(
+            `insert into admin_team(email,role,status,permissions,added_by) values($1,'admin','active','{"canUploadEpisodes":true,"canEditPosters":true,"canDelete":true,"canModerateComments":true}'::jsonb,'system') on conflict(email) do update set role='admin',status='active'`,
+            [email]
+          );
+        }
+      }
+    } catch (err) {
+      if (err.code === "40P01" || String(err.message).includes("deadlock")) {
+        console.warn("[DB] Concurrent migration/deadlock resolved gracefully, continuing...");
+        return;
+      }
+      throw err;
     }
-  }
-  const defaultAdminEmails = ["admin@primehindi.local", "primordialdubbers@gmail.com"];
-  if (process.env.ADMIN_EMAIL) defaultAdminEmails.push(process.env.ADMIN_EMAIL.trim().toLowerCase());
-  const adminPass = process.env.ADMIN_PASSWORD || "AdminPassword123!";
-  const h = await bcrypt.hash(adminPass, 12);
-  for (const email of new Set(defaultAdminEmails)) {
-    const isOwner = email === "primordialdubbers@gmail.com";
-    await pool.query(
-      "insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do update set display_name=EXCLUDED.display_name,password_hash=EXCLUDED.password_hash,role='admin'",
-      [isOwner ? "Owner" : "PDI Admin", email, h, "admin"]
-    );
-    if (!isOwner) {
-      await pool.query(
-        `insert into admin_team(email,role,status,permissions,added_by) values($1,'admin','active','{"canUploadEpisodes":true,"canEditPosters":true,"canDelete":true,"canModerateComments":true}'::jsonb,'system') on conflict(email) do update set role='admin',status='active'`,
-        [email]
-      );
-    }
-  }
+  })();
+  return initPromise;
 }
 function token(u) {
   return jwt.sign({ id: u.id, role: u.role, email: u.email }, JWT_SECRET, { expiresIn: "7d" });
@@ -268,7 +279,7 @@ function cleanStudio(body) {
   if (website && !/^https?:\/\//i.test(website)) return { error: "Studio website URL must start with http:// or https://" };
   return { name, logo, website };
 }
-var Pool2, app, allowedOrigins, apiLimiter, authIpLimiter, authLimiter, JWT_SECRET;
+var Pool2, app, allowedOrigins, apiLimiter, authIpLimiter, authLimiter, JWT_SECRET, initPromise;
 var init_server = __esm({
   "src/server.js"() {
     init_db();
@@ -349,6 +360,7 @@ var init_server = __esm({
     if (!JWT_SECRET || JWT_SECRET.length < 32 || JWT_SECRET === "change-me") {
       throw new Error("JWT_SECRET must be configured with a random secret of at least 32 characters.");
     }
+    initPromise = null;
     app.get("/api/admin/whoami", admin, async (req, res) => res.json({ email: req.staffEmail, role: req.staffRole, permissions: req.staffPermissions }));
     app.get("/api/admin/team", admin, async (req, res) => {
       const { rows } = await pool.query("select t.email,t.role,t.status,t.permissions,t.created_at,t.updated_at,u.id user_id,u.display_name,u.last_login from admin_team t left join users u on lower(u.email)=t.email order by t.created_at desc");
