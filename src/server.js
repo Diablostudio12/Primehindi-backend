@@ -140,6 +140,7 @@ for (const email of new Set(defaultAdminEmails)) {
     );
   }
 }
+}
 function token(u){return jwt.sign({id:u.id,role:u.role,email:u.email},JWT_SECRET,{expiresIn:'7d'})}
 function auth(req,res,next){try{req.user=jwt.verify((req.headers.authorization||'').replace(/^Bearer /,''),JWT_SECRET);next()}catch{return res.status(401).json({error:'Unauthorized'})}}
 async function effectiveStaff(email, dbRole){
