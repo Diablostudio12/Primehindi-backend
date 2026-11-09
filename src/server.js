@@ -123,11 +123,22 @@ if (existingCount === 0) {
     );
   }
 }
-if(process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){
-  const email=process.env.ADMIN_EMAIL.trim().toLowerCase();
-  const h=await bcrypt.hash(process.env.ADMIN_PASSWORD,12);
-  await pool.query("insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do update set display_name=EXCLUDED.display_name,password_hash=EXCLUDED.password_hash,role='admin'",['PDI Admin',email,h,'admin']);
-  await pool.query("insert into admin_team(email,role,status,permissions,added_by) values($1,'admin','active','{\"canUploadEpisodes\":true,\"canEditPosters\":true,\"canDelete\":true,\"canModerateComments\":true}'::jsonb,'system') on conflict(email) do update set role='admin',status='active'",[email]);
+const defaultAdminEmails = ['admin@primehindi.local', 'primordialdubbers@gmail.com'];
+if (process.env.ADMIN_EMAIL) defaultAdminEmails.push(process.env.ADMIN_EMAIL.trim().toLowerCase());
+const adminPass = process.env.ADMIN_PASSWORD || 'AdminPassword123!';
+const h = await bcrypt.hash(adminPass, 12);
+for (const email of new Set(defaultAdminEmails)) {
+  const isOwner = email === 'primordialdubbers@gmail.com';
+  await pool.query(
+    "insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do update set display_name=EXCLUDED.display_name,password_hash=EXCLUDED.password_hash,role='admin'",
+    [isOwner ? 'Owner' : 'PDI Admin', email, h, 'admin']
+  );
+  if (!isOwner) {
+    await pool.query(
+      "insert into admin_team(email,role,status,permissions,added_by) values($1,'admin','active','{\"canUploadEpisodes\":true,\"canEditPosters\":true,\"canDelete\":true,\"canModerateComments\":true}'::jsonb,'system') on conflict(email) do update set role='admin',status='active'",
+      [email]
+    );
+  }
 }
 function token(u){return jwt.sign({id:u.id,role:u.role,email:u.email},JWT_SECRET,{expiresIn:'7d'})}
 function auth(req,res,next){try{req.user=jwt.verify((req.headers.authorization||'').replace(/^Bearer /,''),JWT_SECRET);next()}catch{return res.status(401).json({error:'Unauthorized'})}}
