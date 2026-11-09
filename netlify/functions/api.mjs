@@ -887,6 +887,13 @@ SELECT
       if (!rows[0]) return res.sendStatus(404);
       res.json(rows[0]);
     });
+    app.patch("/api/admin/users/:id/role", admin, async (req, res) => {
+      const role = String(req.body.role || "user").toLowerCase();
+      if (!["user", "moderator", "admin"].includes(role)) return res.status(400).json({ error: "Invalid role" });
+      const { rows } = await pool.query("update users set role=$1 where id=$2 and email<>'primordialdubbers@gmail.com' returning id,email,role,is_banned", [role, req.params.id]);
+      if (!rows[0]) return res.sendStatus(404);
+      res.json(rows[0]);
+    });
     app.patch("/api/admin/anime/bulk", admin, async (req, res) => {
       const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(Number))];
       if (!ids.length || ids.length > 500 || ids.some((id) => !Number.isInteger(id) || id < 1)) return res.status(400).json({ error: "Select 1\u2013500 valid anime IDs" });
