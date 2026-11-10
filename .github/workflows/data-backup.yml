@@ -1,0 +1,53 @@
+name: Data backup
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Open the data-backup branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git ls-remote --exit-code --heads "$remote" data-backup >/dev/null 2>&1; then
+            git clone --quiet --branch data-backup --single-branch "$remote" ../backup
+          else
+            mkdir ../backup
+            cd ../backup
+            git init --quiet -b data-backup
+            git remote add origin "$remote"
+          fi
+
+      - name: Download data from the site
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://primehindi.up.railway.app' }}
+        run: node scripts/data-backup.mjs ../backup/data
+
+      - name: Commit changes
+        working-directory: ../backup
+        run: |
+          git config user.name "primehindi-data-backup"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A data
+          if git diff --cached --quiet; then
+            echo "No changes to save"
+            exit 0
+          fi
+          git commit --quiet -m "Data backup $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git push --quiet origin data-backup
