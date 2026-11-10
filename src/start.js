@@ -10,6 +10,7 @@ import { registerAdult } from './adult.js';
 import { registerManga } from './manga.js';
 import { registerDownloads } from './downloads.js';
 import { registerAccount } from './account.js';
+import { registerGithubMirror } from './github-mirror.js';
 
 export function mountAllFeatures(targetApp) {
   try {
@@ -47,6 +48,11 @@ export function mountAllFeatures(targetApp) {
     registerAccount(targetApp);
   } catch (e) {
     console.error('Account feature failed to load:', e.message);
+  }
+  try {
+    registerGithubMirror(targetApp);
+  } catch (e) {
+    console.error('GitHub mirror failed to load:', e.message);
   }
 }
 
