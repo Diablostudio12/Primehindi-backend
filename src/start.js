@@ -11,6 +11,7 @@ import { registerManga } from './manga.js';
 import { registerDownloads } from './downloads.js';
 import { registerAccount } from './account.js';
 import { registerGithubMirror } from './github-mirror.js';
+import { registerAnimeLookup } from './anime-lookup.js';
 
 export function mountAllFeatures(targetApp) {
   try {
@@ -53,6 +54,11 @@ export function mountAllFeatures(targetApp) {
     registerGithubMirror(targetApp);
   } catch (e) {
     console.error('GitHub mirror failed to load:', e.message);
+  }
+  try {
+    registerAnimeLookup(targetApp);
+  } catch (e) {
+    console.error('Anime lookup feature failed to load:', e.message);
   }
 }
 
