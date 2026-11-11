@@ -310,75 +310,7 @@ app.post('/api/admin/studios',admin,async(req,res)=>{const c=cleanStudio(req.bod
 app.put('/api/admin/studios/:id',admin,async(req,res)=>{const c=cleanStudio(req.body);if(c.error)return res.status(400).json({error:c.error});const id=Number(req.params.id);if(!Number.isInteger(id)||id<1)return res.sendStatus(404);const{rows}=await pool.query('update studios set name=$1,logo_url=coalesce($2,logo_url),website_url=coalesce($3,website_url) where id=$4 returning id,name,slug,logo_url,website_url,created_at',[c.name,c.logo===undefined?null:c.logo,c.website===undefined?null:c.website,id]);if(!rows[0])return res.sendStatus(404);res.json(rows[0])});
 app.get('/api/site-settings',async(req,res)=>{const{rows}=await pool.query('select site_name,announcement,social_links,footer_text,seo_title,seo_description,maintenance_mode from site_settings where id=1');res.json(rows[0]||{site_name:'Primordial Streams',announcement:'',social_links:{},footer_text:'',seo_title:'Primordial Streams',seo_description:'',maintenance_mode:false})});
 app.get('/api/branding',async(req,res)=>{const{rows}=await pool.query('select logo_url from branding where id=1');res.json({logoUrl:rows[0]?.logo_url||'/assets/logo.jpg'})});
-const animeLookupCache = new Map();
-const animeLookupFlights = new Map();
-let jikanLastRequestAt = 0;
-let jikanQueue = Promise.resolve();
-
-async function requestJikan(url) {
-  const previous = jikanQueue;
-  let release;
-  jikanQueue = new Promise((resolve) => { release = resolve; });
-  await previous;
-  try {
-    const wait = Math.max(0, 450 - (Date.now() - jikanLastRequestAt));
-    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
-    jikanLastRequestAt = Date.now();
-    return await fetch(url, {
-      headers: { Accept: 'application/json', 'User-Agent': 'PrimeHindiAdmin/1.0 (anime metadata lookup)' },
-      signal: AbortSignal.timeout(12000)
-    });
-  } finally {
-    release();
-  }
-}
-
-app.get('/api/admin/anime-lookup', admin, async (req, res) => {
-  const q = String(req.query.q || '').trim().replace(/\\s+/g, ' ').slice(0, 160);
-  if (q.length < 2) return res.status(400).json({ error: 'Enter at least 2 characters of an anime title.' });
-  const key = q.toLocaleLowerCase();
-  const cached = animeLookupCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return res.json(cached.value);
-
-  try {
-    let pending = animeLookupFlights.get(key);
-    if (!pending) {
-      pending = (async () => {
-        const upstream = await requestJikan('https://api.jikan.moe/v4/anime?q=' + encodeURIComponent(q) + '&limit=1&sfw=true');
-        if (upstream.status === 429) {
-          const error = new Error('Jikan is rate-limiting searches. Wait a few seconds and try again.');
-          error.status = 429;
-          throw error;
-        }
-        if (!upstream.ok) {
-          const error = new Error('Jikan metadata service returned HTTP ' + upstream.status + '. Please retry shortly.');
-          error.status = 502;
-          throw error;
-        }
-        const payload = await upstream.json();
-        const value = { data: Array.isArray(payload.data) ? payload.data.slice(0, 1) : [] };
-        animeLookupCache.set(key, { value, expiresAt: Date.now() + 10 * 60 * 1000 });
-        if (animeLookupCache.size > 300) {
-          const firstKey = animeLookupCache.keys().next().value;
-          if (firstKey) animeLookupCache.delete(firstKey);
-        }
-        return value;
-      })();
-      animeLookupFlights.set(key, pending);
-      pending.finally(() => animeLookupFlights.delete(key)).catch(() => {});
-    }
-    return res.json(await pending);
-  } catch (e) {
-    const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
-    const status = Number(e?.status) || (timeout ? 504 : 502);
-    console.error('Jikan anime lookup failed:', e?.message || e);
-    return res.status(status).json({
-      error: timeout
-        ? 'Jikan took too long to respond (12-second limit). Please try again.'
-        : (e?.message || 'Could not connect to Jikan. Please retry shortly.')
-    });
-  }
-});
+app.get('/api/admin/anime-lookup',admin,async(req,res)=>{const q=String(req.query.q||'').trim().slice(0,160);if(!q)return res.status(400).json({error:'Enter an anime title to search.'});try{const upstream=await fetch('https://api.tenrai.org/v1/anime?q='+encodeURIComponent(q)+'&limit=1',{headers:{Accept:'application/json','User-Agent':'PrimeHindiAdmin/1.0'},signal:AbortSignal.timeout(20000)});if(upstream.status===429)return res.status(429).json({error:'Anime metadata service is rate-limiting searches. Wait a few seconds before trying again.'});if(!upstream.ok)return res.status(502).json({error:'Anime metadata service returned HTTP '+upstream.status+'. Please retry shortly.'});const payload=await upstream.json();const data=Array.isArray(payload.data)?payload.data.slice(0,1):[];return res.json({data})}catch(e){const timeout=e?.name==='TimeoutError'||e?.name==='AbortError';console.error('Anime metadata lookup failed:',e?.message||e);return res.status(timeout?504:502).json({error:timeout?'Anime metadata service took too long to respond (20-second limit). Please try again.':'Could not connect to the anime metadata service from the server. Please retry shortly.'})}});
 app.get('/api/admin/anime',admin,async(req,res)=>{const{rows}=await pool.query('select a.*,(select count(*)::int from episodes e where e.anime_id=a.id) episode_count from anime a order by is_exclusive desc,created_at desc');res.json(rows)});
 app.get('/api/admin/users',admin,async(req,res)=>{const q=String(req.query.q||'').trim();const{rows}=await pool.query(`select id,display_name,email,role,created_at,avatar_url,last_login,is_banned from users where role='user' ${q?'and (display_name ilike $1 or email ilike $1)':''} order by created_at desc`,q?[`%${q}%`]:[]);res.json(rows)});
 app.get('/api/admin/users/:id',admin,async(req,res)=>{const{rows}=await pool.query("select id,display_name,email,role,created_at,avatar_url,last_login,is_banned from users where id=$1 and role='user'",[req.params.id]);if(!rows[0])return res.sendStatus(404);res.json(rows[0])});
