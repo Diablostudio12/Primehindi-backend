@@ -2,15 +2,19 @@
 // Registered from start.js right before the main server starts listening.
 // Comments reuse the existing `comments` table (new nullable episode_id column) so the
 // existing admin comment moderation keeps working: new comments stay pending until approved.
+import pg from 'pg';
 import jwt from 'jsonwebtoken';
-import { pool } from './db.js';
 
 const OWNER_EMAIL = 'primordialdubbers@gmail.com';
 
 export function registerEngagement(app) {
+  const pool = new pg.Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
+    max: 3
+  });
 
   const ready = pool.query(`
-    SELECT pg_advisory_xact_lock(2147483000, 42);
     ALTER TABLE comments ADD COLUMN IF NOT EXISTS episode_id INT REFERENCES episodes(id) ON DELETE CASCADE;
     CREATE INDEX IF NOT EXISTS comments_anime_episode_idx ON comments(anime_id, episode_id);
     CREATE TABLE IF NOT EXISTS reviews(
