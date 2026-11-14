@@ -5,7 +5,7 @@ import net from 'node:net';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { pool } from './db.js';
+import pg from 'pg';
 import rateLimit from 'express-rate-limit';
 import { safeEqual, emailOk, passwordProblem, scanUrls, csvCell } from './security-helpers.js';
 
@@ -13,13 +13,7 @@ const OWNER_EMAIL = 'primordialdubbers@gmail.com';
 const STAFF_SESSION_SECONDS = 12 * 60 * 60;
 const WINDOW_MS = 15 * 60 * 1000;
 const LOCK_MS = 15 * 60 * 1000;
-// Routes that carry base64 images/PDFs (staff-only except /api/me). Everything else stays at 64 KB.
-const BIG_BODY = [
-  /^\/api\/me$/,
-  /^\/api\/admin\/(anime|studios|episodes)(\/\d+)?$/,
-  /^\/api\/admin\/branding$/,
-  /^\/api\/admin\/manga(\/\d+(\/chapters)?)?$/
-];
+const BIG_BODY = [/^\/api\/me$/, /^\/api\/admin\/(anime|studios)(\/\d+)?$/, /^\/api\/admin\/branding$/];
 const GENERIC_FORGOT = { message: 'If an account exists for that email, a password reset link will be sent.' };
 
 function mountAt(app, router, finder) {
@@ -33,15 +27,19 @@ function mountAt(app, router, finder) {
 }
 
 export function registerSecurity(app) {
+  const pool = new pg.Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
+    max: 3
+  });
+  pool.on('error', (e) => console.error('[security] pool error', e.message));
   const dummyHash = bcrypt.hashSync(crypto.randomBytes(12).toString('hex'), 12);
 
   const ready = pool.query(`
-    SELECT pg_advisory_xact_lock(2147483000, 42);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_valid_after TIMESTAMPTZ;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT true;
     CREATE TABLE IF NOT EXISTS security_events(id BIGSERIAL PRIMARY KEY,kind TEXT NOT NULL,email TEXT NOT NULL DEFAULT '',ip TEXT NOT NULL DEFAULT '',detail TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE INDEX IF NOT EXISTS security_events_created_idx ON security_events(created_at DESC);
-    DELETE FROM security_events WHERE created_at < now() - interval '90 days';
   `).catch((e) => console.error('[security] migration failed:', e.message));
 
   function logEvent(kind, email, ip, detail = '') {
@@ -94,29 +92,14 @@ export function registerSecurity(app) {
   // =================== PRE router (before body parsing / rate limits) ===================
   const pre = express.Router();
 
-  // Real client IP, always a non-empty string. Cloudflare Workers expose no socket address, and
-  // express-rate-limit crashes (hash.update(undefined) -> HTTP 500) when its key is undefined.
-  // Order: IP forwarded by the trusted web proxy (shared secret required), then Cloudflare's
-  // edge header, then Express' own value, then a fixed placeholder (one shared, stricter bucket).
-  const IP_SHAPE = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:.]{2,45})$/i;
-  const okIp = (v) => typeof v === 'string' && v.length <= 45 && (net.isIP(v) > 0 || IP_SHAPE.test(v));
+  // Real client IP forwarded by the trusted web proxy (shared secret required).
   pre.use((req, res, next) => {
-    let ip = '';
     const secret = process.env.PROXY_SHARED_SECRET;
     const sent = req.headers['x-pdi-proxy-secret'];
     if (secret && typeof sent === 'string' && safeEqual(sent, secret)) {
-      const c = String(req.headers['x-pdi-client-ip'] || '').trim();
-      if (okIp(c)) ip = c;
+      const ip = String(req.headers['x-pdi-client-ip'] || '').trim();
+      if (net.isIP(ip)) Object.defineProperty(req, 'ip', { value: ip, configurable: true, enumerable: true });
     }
-    if (!ip) {
-      const c = String(req.headers['cf-connecting-ip'] || '').trim();
-      if (okIp(c)) ip = c;
-    }
-    if (!ip) {
-      try { ip = String(req.ip || ''); } catch { ip = ''; }
-    }
-    if (!ip) ip = 'unknown';
-    Object.defineProperty(req, 'ip', { value: ip, configurable: true, enumerable: true });
     next();
   });
 
