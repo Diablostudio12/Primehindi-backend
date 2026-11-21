@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { parseAvatarMultipart } from './avatar.js';
 import { gzip } from 'node:zlib';
 const {Pool}=pg; const app=express();
 const allowedOrigins = new Set(
@@ -212,6 +213,22 @@ app.post('/api/auth/login',async(req,res)=>{const{email,password,mfaCode}=req.bo
 app.get('/api/auth/google/config',(req,res)=>res.json({clientId:process.env.GOOGLE_CLIENT_ID||''}));
 app.post('/api/auth/google',async(req,res)=>{try{const credential=String(req.body.credential||'');if(!process.env.GOOGLE_CLIENT_ID)return res.status(503).json({error:'Google OAuth Client ID is not configured on the server'});if(!credential)return res.status(400).json({error:'Missing Google credential'});const verify=await fetch('https://oauth2.googleapis.com/tokeninfo?id_token='+encodeURIComponent(credential));if(!verify.ok)return res.status(401).json({error:'Google credential could not be verified'});const g=await verify.json();if(g.aud!==process.env.GOOGLE_CLIENT_ID||g.email_verified!=='true'||!g.email)return res.status(401).json({error:'Google account verification failed'});const email=g.email.toLowerCase(),displayName=g.name||g.given_name||email.split('@')[0],avatar=g.picture||'';const hash=await bcrypt.hash(crypto.randomUUID(),12);const result=await pool.query("insert into users(display_name,email,password_hash,avatar_url) values($1,$2,$3,$4) on conflict(email) do update set display_name=excluded.display_name,avatar_url=case when excluded.avatar_url<>'' then excluded.avatar_url else users.avatar_url end returning id,display_name,email,role,created_at,avatar_url",[displayName,email,hash,avatar]);const banned=await pool.query('select is_banned from users where id=$1',[result.rows[0].id]);if(banned.rows[0]?.is_banned)return res.status(403).json({error:'This account has been suspended'});res.json({token:token(result.rows[0]),user:result.rows[0]})}catch(e){console.error('Google sign-in failed',e);res.status(500).json({error:'Google sign-in failed. Please try again.'})}});
 app.get('/api/me',auth,async(req,res)=>{const{rows}=await pool.query('select id,display_name,email,role,created_at,avatar_url from users where id=$1',[req.user.id]);res.json(rows[0])});
+app.post('/api/me/avatar',auth,express.raw({type:'multipart/form-data',limit:'2.2mb'}),async(req,res)=>{
+  try {
+    const { buffer, mimeType } = parseAvatarMultipart(req.headers['content-type'], req.body);
+    const avatarUrl = 'data:' + mimeType + ';base64,' + buffer.toString('base64');
+    const { rows } = await pool.query(
+      'update users set avatar_url=$1 where id=$2 returning id,display_name,email,role,created_at,avatar_url',
+      [avatarUrl, req.user.id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Account not found.' });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ...rows[0], avatarUrl: rows[0].avatar_url, avatarVersion: Date.now() });
+  } catch (error) {
+    const status = error.statusCode || (error.type === 'entity.too.large' ? 413 : 400);
+    return res.status(status).json({ error: error.message || 'Profile picture upload failed.' });
+  }
+});
 app.put('/api/me',auth,async(req,res)=>{const displayName=String(req.body.displayName||'').trim();const avatarUrl=req.body.avatarUrl===undefined?null:String(req.body.avatarUrl);if(!displayName)return res.status(400).json({error:'Username is required'});if(avatarUrl&&(!avatarUrl.startsWith('data:image/')||avatarUrl.length>6*1024*1024))return res.status(400).json({error:'Invalid profile image or image is too large'});const{rows}=await pool.query('update users set display_name=$1,avatar_url=coalesce($2,avatar_url) where id=$3 returning id,display_name,email,role,created_at,avatar_url',[displayName,avatarUrl,req.user.id]);res.json(rows[0])});
 app.get('/api/anime',async(req,res)=>{const{rows}=await pool.query(`select a.*,s.name as studio_name,case when a.id=(select min(a2.id) from anime a2 where a2.studio_id=a.studio_id and a2.is_published=true) then s.logo_url else null end as studio_logo_url,s.website_url as studio_website_url,(select count(*)::int from episodes e where e.anime_id=a.id and e.is_published=true) as episode_count,coalesce((select json_agg(json_build_object('id',e.id,'seasonNumber',e.season_number,'episodeNumber',e.episode_number,'title',e.title,'video_url',e.video_url,'thumbnail_url',e.thumbnail_url,'created_at',e.created_at) order by e.season_number,e.episode_number) from episodes e where e.anime_id=a.id and e.is_published=true),'[]'::json) as episodes from anime a left join studios s on s.id=a.studio_id where a.is_published=true order by a.is_featured desc,a.featured_order asc,a.is_exclusive desc,a.created_at desc`);res.set('Cache-Control','public, max-age=30, stale-while-revalidate=120');res.json(rows)});
 app.get('/api/anime/:slug',async(req,res)=>{const a=(await pool.query('select a.*,s.name as studio_name,s.logo_url as studio_logo_url,s.website_url as studio_website_url from anime a left join studios s on s.id=a.studio_id where a.slug=$1 and a.is_published=true',[req.params.slug])).rows[0];if(!a)return res.sendStatus(404);a.episodes=(await pool.query('select * from episodes where anime_id=$1 and is_published=true order by season_number,episode_number',[a.id])).rows;res.json(a)});
