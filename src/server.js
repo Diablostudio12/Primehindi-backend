@@ -345,8 +345,8 @@ app.post('/api/admin/episodes/bulk',admin,async(req,res)=>{
 // Admin-only Anime-bot import. Bot credentials stay server-side; existing Neon bulk-save route remains the final confirmation step.
 app.post('/api/admin/bulk-episode-import',admin,async(req,res)=>{
  const anime=String(req.body?.anime||'').trim(),season=Number(req.body?.season),language=String(req.body?.language||'').trim();
- if(!/^[\\w\\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||!['Hindi','Tamil','Telugu','Kannada','English','Japanese','All'].includes(language))return res.status(400).json({error:'Choose a valid anime, season and supported language'});
- const botUrl=String(process.env.ANIME_BOT_BULK_URL||'').trim().replace(/\\/$/,''),secret=String(process.env.ANIME_BOT_BULK_SECRET||'');
+ if(!/^[\w\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||!['Hindi','Tamil','Telugu','Kannada','English','Japanese','All'].includes(language))return res.status(400).json({error:'Choose a valid anime, season and supported language'});
+ const botUrl=String(process.env.ANIME_BOT_BULK_URL||'').trim().replace(/\/$/,''),secret=String(process.env.ANIME_BOT_BULK_SECRET||'');
  if(!botUrl||!secret)return res.status(503).json({error:'Anime-bot integration is not configured on the backend'});
  let target;try{target=new URL('/admin/bulk-extract',botUrl);if(target.protocol!=='https:')throw new Error();}catch{return res.status(503).json({error:'Anime-bot endpoint must be a valid HTTPS URL'});}
  try{
