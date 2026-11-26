@@ -342,6 +342,21 @@ app.post('/api/admin/episodes/bulk',admin,async(req,res)=>{
   res.status(created.length?201:200).json({count:created.length,createdCount:created.length,skippedCount,failedCount:results.filter(r=>r.status==='failed').length,episodes:created,results});
  }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
 });
+// Admin-only Anime-bot import. Bot credentials stay server-side; existing Neon bulk-save route remains the final confirmation step.
+app.post('/api/admin/bulk-episode-import',admin,async(req,res)=>{
+ const anime=String(req.body?.anime||'').trim(),season=Number(req.body?.season),language=String(req.body?.language||'').trim();
+ if(!/^[\\w\\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||!['Hindi','Tamil','Telugu','Kannada','English','Japanese','All'].includes(language))return res.status(400).json({error:'Choose a valid anime, season and supported language'});
+ const botUrl=String(process.env.ANIME_BOT_BULK_URL||'').trim().replace(/\\/$/,''),secret=String(process.env.ANIME_BOT_BULK_SECRET||'');
+ if(!botUrl||!secret)return res.status(503).json({error:'Anime-bot integration is not configured on the backend'});
+ let target;try{target=new URL('/admin/bulk-extract',botUrl);if(target.protocol!=='https:')throw new Error();}catch{return res.status(503).json({error:'Anime-bot endpoint must be a valid HTTPS URL'});}
+ try{
+  const response=await fetch(target,{method:'POST',headers:{'Content-Type':'application/json','X-PrimeHindi-Bulk-Secret':secret},body:JSON.stringify({anime,season,language,command:'/seasons '+anime+' | '+season+' | '+language}),signal:AbortSignal.timeout(150000)});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)return res.status(response.status===429?429:502).json({error:data.error||'Anime-bot extraction failed'});
+  if(!Array.isArray(data.rows)||!data.rows.length)return res.status(422).json({error:'Anime-bot returned no episode rows'});
+  return res.json({anime,season,language,command:data.command||'',filename:data.filename||'',rows:data.rows,csv:data.csv||'',episodeCount:data.rows.length});
+ }catch(error){return res.status(502).json({error:error.name==='TimeoutError'?'Anime-bot extraction timed out':'Anime-bot service unavailable'});}
+});
 app.post('/api/admin/episodes',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query('insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',[x.animeId,x.seasonNumber||1,x.episodeNumber,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false]);res.status(201).json(rows[0])});
 app.put('/api/admin/episodes/:id',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query('update episodes set anime_id=$1,season_number=$2,episode_number=$3,title=$4,video_url=$5,thumbnail_url=$6,is_exclusive=$7,is_published=$8 where id=$9 returning *',[x.animeId,x.seasonNumber||1,x.episodeNumber,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false,req.params.id]);if(!rows[0])return res.sendStatus(404);res.json(rows[0])});
 app.delete('/api/admin/episodes/:id',admin,async(req,res)=>{await pool.query('delete from episodes where id=$1',[req.params.id]);res.sendStatus(204)});
