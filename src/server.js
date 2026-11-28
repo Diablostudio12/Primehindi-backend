@@ -350,11 +350,11 @@ app.post('/api/admin/bulk-episode-import',admin,async(req,res)=>{
  if(!botUrl||!secret)return res.status(503).json({error:'Anime-bot integration is not configured on the backend'});
  let target;try{target=new URL('/admin/bulk-extract',botUrl);if(target.protocol!=='https:')throw new Error();}catch{return res.status(503).json({error:'Anime-bot endpoint must be a valid HTTPS URL'});}
  try{
-  const response=await fetch(target,{method:'POST',headers:{'Content-Type':'application/json','X-PrimeHindi-Bulk-Secret':secret},body:JSON.stringify({anime,season,language,command:'/seasons '+anime+' | '+season+' | '+language}),signal:AbortSignal.timeout(150000)});
+  const response=await fetch(target,{method:'POST',headers:{'Content-Type':'application/json','X-PrimeHindi-Bulk-Secret':secret},body:JSON.stringify({anime,season,language:'All',command:'/seasons '+anime+' | '+season+' | All'}),signal:AbortSignal.timeout(150000)});
   const data=await response.json().catch(()=>({}));
   if(!response.ok)return res.status(response.status===429?429:502).json({error:data.error||'Anime-bot extraction failed'});
   if(!Array.isArray(data.rows)||!data.rows.length)return res.status(422).json({error:'Anime-bot returned no episode rows'});
-  return res.json({anime,season,language,command:data.command||'',filename:data.filename||'',rows:data.rows,csv:data.csv||'',episodeCount:data.rows.length});
+  return res.json({anime,season,language,botRequestedLanguage:'All',command:data.command||'',filename:data.filename||'',rows:data.rows,csv:data.csv||'',episodeCount:data.rows.length});
  }catch(error){return res.status(502).json({error:error.name==='TimeoutError'?'Anime-bot extraction timed out':'Anime-bot service unavailable'});}
 });
 app.post('/api/admin/episodes',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query('insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',[x.animeId,x.seasonNumber||1,x.episodeNumber,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false]);res.status(201).json(rows[0])});
