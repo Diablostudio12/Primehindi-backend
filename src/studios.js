@@ -112,7 +112,7 @@ export function registerStudios(app) {
     res.json({ ...s, anime: rows });
   }));
 
-  // ---- Owner / admin (no delete by design) ----
+  // ---- Owner / admin ----
   app.post('/api/admin/studios', manager, wrap(async (req, res) => {
     const name = String(req.body?.name || '').trim();
     if (!name || name.length > 80) return res.status(400).json({ error: 'Studio name is required (max 80 characters)' });
@@ -141,6 +141,16 @@ export function registerStudios(app) {
       [name, slug, logo, id]
     );
     res.json(rows[0]);
+  }));
+
+  // Delete only the studio record. Anime and episode rows are preserved; the
+  // anime.studio_id foreign key is ON DELETE SET NULL.
+  app.delete('/api/admin/studios/:id', manager, wrap(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid studio id' });
+    const { rows } = await pool.query('delete from studios where id=$1 returning id', [id]);
+    if (!rows[0]) return res.status(404).json({ error: 'Studio not found' });
+    res.json({ success: true, id: rows[0].id });
   }));
 
   app.put('/api/admin/anime/:id/studio', manager, wrap(async (req, res) => {
