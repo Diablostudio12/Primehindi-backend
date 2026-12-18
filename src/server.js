@@ -389,7 +389,14 @@ app.post('/api/admin/episodes/bulk',admin,async(req,res)=>{
 app.post('/api/admin/bulk-episode-import',admin,async(req,res)=>{
  return res.status(410).json({error:'Anime Bot multi-language and multi-server import is disabled on Prime Hindi.'});
 });
-app.post('/api/admin/episodes',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query('insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',[x.animeId,x.seasonNumber||1,x.episodeNumber,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false]);res.status(201).json(rows[0])});
+app.post('/api/admin/episodes',admin,async(req,res)=>{
+ const x=req.body||{},season=Number(x.seasonNumber||1),episode=Number(x.episodeNumber);
+ if(!Number.isSafeInteger(Number(x.animeId))||Number(x.animeId)<1||!Number.isSafeInteger(season)||season<1||!Number.isSafeInteger(episode)||episode<1)return res.status(400).json({error:'Choose a valid anime, season and episode number'});
+ const existing=await pool.query('select id from episodes where anime_id=$1 and season_number=$2 and episode_number=$3 limit 1',[x.animeId,season,episode]);
+ if(existing.rowCount)return res.status(409).json({error:'This episode already exists. Edit the existing episode instead.'});
+ const{rows}=await pool.query('insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',[x.animeId,season,episode,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false]);
+ res.status(201).json(rows[0]);
+});
 app.put('/api/admin/episodes/:id',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query('update episodes set anime_id=$1,season_number=$2,episode_number=$3,title=$4,video_url=$5,thumbnail_url=$6,is_exclusive=$7,is_published=$8 where id=$9 returning *',[x.animeId,x.seasonNumber||1,x.episodeNumber,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false,req.params.id]);if(!rows[0])return res.sendStatus(404);res.json(rows[0])});
 app.delete('/api/admin/episodes/:id',admin,async(req,res)=>{await pool.query('delete from episodes where id=$1',[req.params.id]);res.sendStatus(204)});
 app.get('/api/watchlist',auth,async(req,res)=>{const{rows}=await pool.query('select a.* from watchlist w join anime a on a.id=w.anime_id where w.user_id=$1 order by a.title',[req.user.id]);res.json(rows)});
