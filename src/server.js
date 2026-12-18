@@ -9,6 +9,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { parseAvatarMultipart } from './avatar.js';
 import { gzip } from 'node:zlib';
+import { AUDIO_LANGUAGES, normalizeEpisodeLanguage, normalizeVideoSources, mergeVideoSources, primaryVideoUrl } from './episode-sources.js';
 const {Pool}=pg; const app=express();
 const allowedOrigins = new Set(
   (process.env.FRONTEND_URL || 'https://primordialstreams.up.railway.app')
@@ -61,6 +62,7 @@ const authLimiter = rateLimit({
 app.use('/api', apiLimiter);
 app.use(['/api/auth/login', '/api/auth/register', '/api/auth/google'], authLimiter);
 const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==='true'?{rejectUnauthorized:false}:false});
+let videoSourcesReady = false;
 const JWT_SECRET=process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32 || JWT_SECRET === 'change-me') {
   throw new Error('JWT_SECRET must be configured with a random secret of at least 32 characters.');
@@ -104,6 +106,9 @@ ALTER TABLE studios ADD COLUMN IF NOT EXISTS website_url TEXT NOT NULL DEFAULT '
 ALTER TABLE anime ADD COLUMN IF NOT EXISTS studio_id INT REFERENCES studios(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS anime_studio_idx ON anime(studio_id);
 INSERT INTO branding(id,logo_url) VALUES(1,'/assets/logo.jpg') ON CONFLICT(id) DO NOTHING;`);
+try { await pool.query("ALTER TABLE episodes ADD COLUMN IF NOT EXISTS video_sources JSONB NOT NULL DEFAULT '[]'::jsonb"); videoSourcesReady = true; }
+catch (error) { console.error('Episode server-links migration failed; legacy playback remains available:', error.message); }
+
 // Legacy demo anime seeding is intentionally disabled; production catalog is admin-managed.
 if(process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){const h=await bcrypt.hash(process.env.ADMIN_PASSWORD,12);await pool.query('insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do update set display_name=$1,password_hash=$3,role=$4',['PDI Admin',process.env.ADMIN_EMAIL.toLowerCase(),h,'admin'])}}
 function token(u){return jwt.sign({id:u.id,role:u.role,email:u.email},JWT_SECRET,{expiresIn:'7d'})}
@@ -118,7 +123,7 @@ app.patch('/api/admin/team/:email',admin,async(req,res)=>{const email=decodeURIC
 app.delete('/api/admin/team/:email',admin,async(req,res)=>{const email=decodeURIComponent(req.params.email).toLowerCase();if(email==='primordialdubbers@gmail.com')return res.status(403).json({error:'Owner cannot be removed'});const result=await pool.query('delete from admin_team where email=$1',[email]);await pool.query('delete from admin_invites where email=$1',[email]);if(!result.rowCount)return res.sendStatus(404);res.sendStatus(204)});
 app.get('/api/admin/activity',admin,async(req,res)=>{const{rows}=await pool.query('select id,actor_email,actor_role,action,method,path,status_code,created_at from admin_activity order by created_at desc limit 500');res.json(rows)});
 app.get('/api/admin/settings',admin,async(req,res)=>{const{rows}=await pool.query('select * from site_settings where id=1');res.json(rows[0]||{})});
-app.put('/api/admin/settings',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query('update site_settings set site_name=$1,announcement=$2,social_links=$3::jsonb,footer_text=$4,seo_title=$5,seo_description=$6,maintenance_mode=$7,updated_at=now() where id=1 returning *',[String(x.siteName||'Primordial Streams').slice(0,120),String(x.announcement||'').slice(0,1000),JSON.stringify(x.socialLinks||{}),String(x.footerText||'').slice(0,2000),String(x.seoTitle||'').slice(0,180),String(x.seoDescription||'').slice(0,320),!!x.maintenanceMode]);res.json(rows[0])});
+app.put('/api/admin/settings',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query("update site_settings set site_name=$1,announcement=$2,social_links=$3::jsonb,footer_text=$4,seo_title=$5,seo_description=$6,maintenance_mode=$7,updated_at=now() where id=1 returning *",[String(x.siteName||'Primordial Streams').slice(0,120),String(x.announcement||'').slice(0,1000),JSON.stringify(x.socialLinks||{}),String(x.footerText||'').slice(0,2000),String(x.seoTitle||'').slice(0,180),String(x.seoDescription||'').slice(0,320),!!x.maintenanceMode]);res.json(rows[0])});
 app.get('/api/admin/reports',admin,async(req,res)=>{const{rows}=await pool.query('select r.*,a.title anime_title,e.title episode_title from video_reports r left join anime a on a.id=r.anime_id left join episodes e on e.id=r.episode_id order by r.created_at desc limit 500');res.json(rows)});
 app.patch('/api/admin/reports/:id',admin,async(req,res)=>{const status=String(req.body.status||'');if(!['pending','resolved','dismissed'].includes(status))return res.status(400).json({error:'Invalid report status'});const{rows}=await pool.query('update video_reports set status=$1,resolved_at=case when $1=\'pending\' then null else now() end where id=$2 returning *',[status,req.params.id]);if(!rows[0])return res.sendStatus(404);res.json(rows[0])});
 app.get('/api/admin/backup.json',admin,async(req,res)=>{const [a,e]=await Promise.all([pool.query('select * from anime order by id'),pool.query('select * from episodes order by id')]);res.json({exportedAt:new Date().toISOString(),anime:a.rows,episodes:e.rows})});
@@ -237,11 +242,18 @@ app.get('/api/episodes/:id/play',auth,async(req,res)=>{
   if(!Number.isSafeInteger(episodeId)||episodeId<1)return res.status(400).json({error:'Invalid episode'});
   const user=(await pool.query("select id,is_banned,role from users where id=$1",[req.user.id])).rows[0];
   if(!user||user.is_banned)return res.status(401).json({error:'Please sign in with an active account to play episodes.'});
-  const episode=(await pool.query("select e.id,e.video_url,e.is_exclusive from episodes e join anime a on a.id=e.anime_id where e.id=$1 and e.is_published=true and a.is_published=true",[episodeId])).rows[0];
+  const sourceSelect=videoSourcesReady?'e.video_sources':"'[]'::jsonb AS video_sources";
+  const episode=(await pool.query(`select e.id,e.video_url,e.is_exclusive,e.language,${sourceSelect} from episodes e join anime a on a.id=e.anime_id where e.id=$1 and e.is_published=true and a.is_published=true`,[episodeId])).rows[0];
   if(!episode)return res.status(404).json({error:'Episode not found or unavailable'});
   res.set('Cache-Control','private, no-store, no-cache, must-revalidate');
   res.set('Pragma','no-cache');
-  return res.json({episodeId:episode.id,videoUrl:episode.video_url,isExclusive:episode.is_exclusive});
+  return res.json({
+    episodeId:episode.id,
+    videoUrl:episode.video_url,
+    language:episode.language||'Hindi',
+    videoSources:Array.isArray(episode.video_sources)?episode.video_sources:[],
+    isExclusive:episode.is_exclusive
+  });
 });
 
 // Studios: public read, staff (owner/admin) add + edit only. There is intentionally no delete route.
@@ -303,50 +315,114 @@ app.patch('/api/admin/anime/bulk',admin,async(req,res)=>{const ids=[...new Set((
 app.get('/api/admin/schedule',admin,async(req,res)=>{const{rows}=await pool.query("select id,title,year,status,type,created_at from anime order by case status when 'on-air' then 1 when 'ongoing' then 2 when 'upcoming' then 3 else 4 end,created_at desc");res.json(rows)});
 app.get('/api/admin/episodes',admin,async(req,res)=>{const{rows}=await pool.query('select e.*,a.title anime_title from episodes e join anime a on a.id=e.anime_id order by a.title,e.season_number,e.episode_number');res.json(rows)});
 app.post('/api/admin/episodes/bulk',admin,async(req,res)=>{
+ if(!videoSourcesReady)return res.status(503).json({error:'Multi-server episode storage is not ready yet. Please retry shortly.'});
  const x=req.body||{},animeId=Number(x.animeId),legacyCount=Number(x.count);
  if(!Number.isSafeInteger(animeId)||animeId<1)return res.status(400).json({error:'Choose a valid anime'});
  const check=await pool.query('select id from anime where id=$1',[animeId]);if(!check.rowCount)return res.status(404).json({error:'Anime not found'});
- let requested=[];
+ let rawRequested=[];
  if(Array.isArray(x.episodes)){
-  if(!x.episodes.length||x.episodes.length>100)return res.status(400).json({error:'Submit between 1 and 100 episodes'});
-  requested=x.episodes.map((e)=>({seasonNumber:Number(e.seasonNumber),episodeNumber:Number(e.episodeNumber),title:String(e.title||'').trim().slice(0,200),videoUrl:String(e.videoUrl||'').trim()}));
+  if(!x.episodes.length||x.episodes.length>5000)return res.status(400).json({error:'Submit between 1 and 5000 episode-language rows'});
+  rawRequested=x.episodes;
  }else{
   const seasonNumber=Number(x.seasonNumber||1),start=Number(x.startEpisode||1),count=legacyCount,template=String(x.videoUrlTemplate||'').trim();
-  if(!Number.isSafeInteger(count)||count<1||count>100||!Number.isSafeInteger(start)||start<1||!Number.isSafeInteger(seasonNumber)||seasonNumber<1)return res.status(400).json({error:'Choose valid season, starting episode and count (1–100)'});
+  if(!Number.isSafeInteger(count)||count<1||count>5000||!Number.isSafeInteger(start)||start<1||!Number.isSafeInteger(seasonNumber)||seasonNumber<1)return res.status(400).json({error:'Choose valid season, starting episode and count (1–5000)'});
   if(!template||!template.includes('{n}'))return res.status(400).json({error:'URL template must contain {n}'});
-  requested=Array.from({length:count},(_,i)=>({seasonNumber,episodeNumber:start+i,title:String(x.titlePrefix||'Episode')+' '+(start+i),videoUrl:template.replaceAll('{n}',String(start+i)).trim()}));
+  rawRequested=Array.from({length:count},(_,i)=>({seasonNumber,episodeNumber:start+i,title:String(x.titlePrefix||'Episode')+' '+(start+i),videoUrl:template.replaceAll('{n}',String(start+i))}));
  }
- const seen=new Set();
- for(const e of requested){
-  if(!Number.isSafeInteger(e.seasonNumber)||e.seasonNumber<1||!Number.isSafeInteger(e.episodeNumber)||e.episodeNumber<1)return res.status(400).json({error:'Season and episode numbers must be positive integers'});
-  const key=e.seasonNumber+':'+e.episodeNumber;if(seen.has(key))return res.status(400).json({error:'Duplicate episode numbers in request: '+key});seen.add(key);
-  try{const u=new URL(e.videoUrl);if(!['http:','https:'].includes(u.protocol)||!u.hostname||e.videoUrl.length>4000)throw new Error();}catch{return res.status(400).json({error:'Episode '+e.episodeNumber+' has a missing or invalid HTTP(S) video URL'});}
+ const fallbackLanguage=normalizeEpisodeLanguage(x.language,'Hindi')||'Hindi';
+ const grouped=new Map();
+ for(const raw of rawRequested){
+  const seasonNumber=Number(raw.seasonNumber),episodeNumber=Number(raw.episodeNumber);
+  if(!Number.isSafeInteger(seasonNumber)||seasonNumber<1||!Number.isSafeInteger(episodeNumber)||episodeNumber<1)return res.status(400).json({error:'Season and episode numbers must be positive integers'});
+  const language=normalizeEpisodeLanguage(raw.language||fallbackLanguage,'Hindi');
+  if(!language)return res.status(400).json({error:'Episode '+episodeNumber+' has an unsupported audio language'});
+  let videoSources;
+  try{videoSources=normalizeVideoSources(raw.videoSources,raw.videoUrl);}catch(error){return res.status(400).json({error:'Episode '+episodeNumber+' ('+language+'): '+error.message});}
+  const key=seasonNumber+':'+episodeNumber+':'+language;
+  const prior=grouped.get(key);
+  if(prior){
+   const merged=mergeVideoSources(prior.videoSources,videoSources);
+   prior.videoSources=merged.sources;
+   if(!prior.title&&raw.title)prior.title=String(raw.title).trim().slice(0,200);
+  }else{
+   grouped.set(key,{seasonNumber,episodeNumber,language,title:String(raw.title||'').trim().slice(0,200),videoSources});
+  }
  }
+ const requested=[...grouped.values()];
+ if(!requested.length)return res.status(400).json({error:'No valid episode links were submitted'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock($1::int, 0)',[animeId]);
   const seasons=[...new Set(requested.map(e=>e.seasonNumber))];
-  const existing=await client.query('select season_number,episode_number from episodes where anime_id=$1 and season_number=any($2::int[])',[animeId,seasons]);
-  const occupied=new Set(existing.rows.map(e=>Number(e.season_number)+':'+Number(e.episode_number)));
+  const existing=await client.query(
+   'select id,season_number,episode_number,language,title,video_url,video_sources from episodes where anime_id=$1 and season_number=any($2::int[])',
+   [animeId,seasons]
+  );
+  const existingByKey=new Map(existing.rows.map(e=>[
+   Number(e.season_number)+':'+Number(e.episode_number)+':'+String(e.language||'Hindi'),
+   e
+  ]));
   const results=[],created=[];
+  let mergedCount=0,unchangedCount=0;
   for(const e of requested){
-   const key=e.seasonNumber+':'+e.episodeNumber;
-   if(occupied.has(key)){results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'skipped',message:'Episode already exists'});continue;}
+   const key=e.seasonNumber+':'+e.episodeNumber+':'+e.language;
+   const current=existingByKey.get(key);
+   if(current){
+    const merged=mergeVideoSources(current.video_sources,e.videoSources,current.video_url);
+    if(merged.changed){
+     const updated=await client.query('update episodes set video_sources=$1::jsonb where id=$2 returning id',[JSON.stringify(merged.sources),current.id]);
+     mergedCount+=1;
+     results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'merged',addedSources:merged.addedCount,message:'New server links appended; existing primary and links were preserved'});
+    }else{
+     unchangedCount+=1;
+     results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'unchanged',addedSources:0,message:'All submitted server links already exist'});
+    }
+    continue;
+   }
+   const primary=e.videoSources[0];
    try{
-    const{rows}=await client.query('insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',[animeId,e.seasonNumber,e.episodeNumber,e.title||('Episode '+e.episodeNumber),'__PDI_CUSTOM__:'+e.videoUrl,'',!!x.isExclusive,x.isPublished!==false]);
-    created.push(rows[0]);occupied.add(key);results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'created'});
-   }catch(err){if(err.code==='23505'){results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'skipped',message:'Duplicate episode record already exists'});continue;}throw err;}
+    const inserted=await client.query(
+     'insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published,language,video_sources) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) returning *',
+     [animeId,e.seasonNumber,e.episodeNumber,e.title||('Episode '+e.episodeNumber),primaryVideoUrl(primary),'',!!x.isExclusive,x.isPublished!==false,e.language,JSON.stringify(e.videoSources)]
+    );
+    created.push(inserted.rows[0]);
+    existingByKey.set(key,inserted.rows[0]);
+    results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'created',addedSources:e.videoSources.length});
+   }catch(error){
+    if(error.code!=='23505')throw error;
+    const raced=await client.query('select id,video_url,video_sources from episodes where anime_id=$1 and season_number=$2 and episode_number=$3 and language=$4',[animeId,e.seasonNumber,e.episodeNumber,e.language]);
+    if(!raced.rows[0])throw error;
+    const merged=mergeVideoSources(raced.rows[0].video_sources,e.videoSources,raced.rows[0].video_url);
+    if(merged.changed){
+     await client.query('update episodes set video_sources=$1::jsonb where id=$2',[JSON.stringify(merged.sources),raced.rows[0].id]);
+     mergedCount+=1;
+     results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'merged',addedSources:merged.addedCount,message:'Concurrent episode was found; new links were appended'});
+    }else{
+     unchangedCount+=1;
+     results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'unchanged',addedSources:0});
+    }
+   }
   }
   await client.query('COMMIT');
-  const skippedCount=results.filter(r=>r.status==='skipped').length;
-  res.status(created.length?201:200).json({count:created.length,createdCount:created.length,skippedCount,failedCount:results.filter(r=>r.status==='failed').length,episodes:created,results});
- }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+  res.status(created.length?201:200).json({
+   count:created.length+mergedCount,
+   createdCount:created.length,
+   mergedCount,
+   unchangedCount,
+   skippedCount:unchangedCount,
+   failedCount:0,
+   sourceCount:results.reduce((sum,row)=>sum+Number(row.addedSources||0),0),
+   episodes:created,
+   results
+  });
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
+
 // Admin-only Anime-bot import. Bot credentials stay server-side; existing Neon bulk-save route remains the final confirmation step.
 app.post('/api/admin/bulk-episode-import',admin,async(req,res)=>{
  const anime=String(req.body?.anime||'').trim(),season=Number(req.body?.season),language=String(req.body?.language||'').trim();
- if(!/^[\w\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||!['Hindi','Tamil','Telugu','Kannada','English','Japanese','All'].includes(language))return res.status(400).json({error:'Choose a valid anime, season and supported language'});
+ if(!/^[\w\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||![...AUDIO_LANGUAGES,'All'].includes(language))return res.status(400).json({error:'Choose a valid anime, season and supported language'});
  const botUrl=String(process.env.ANIME_BOT_BULK_URL||'').trim().replace(/\/$/,''),secret=String(process.env.ANIME_BOT_BULK_SECRET||'');
  if(!botUrl||!secret)return res.status(503).json({error:'Anime-bot integration is not configured on the backend'});
  let target;try{target=new URL('/admin/bulk-extract',botUrl);if(target.protocol!=='https:')throw new Error();}catch{return res.status(503).json({error:'Anime-bot endpoint must be a valid HTTPS URL'});}
