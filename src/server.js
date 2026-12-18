@@ -9,7 +9,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { parseAvatarMultipart } from './avatar.js';
 import { gzip } from 'node:zlib';
-import { AUDIO_LANGUAGES, normalizeEpisodeLanguage, normalizeVideoSources, mergeVideoSources, primaryVideoUrl } from './episode-sources.js';
+import { normalizeVideoSources, primaryVideoUrl } from './episode-sources.js';
 const {Pool}=pg; const app=express();
 const allowedOrigins = new Set(
   (process.env.FRONTEND_URL || 'https://primordialstreams.up.railway.app')
@@ -106,8 +106,14 @@ ALTER TABLE studios ADD COLUMN IF NOT EXISTS website_url TEXT NOT NULL DEFAULT '
 ALTER TABLE anime ADD COLUMN IF NOT EXISTS studio_id INT REFERENCES studios(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS anime_studio_idx ON anime(studio_id);
 INSERT INTO branding(id,logo_url) VALUES(1,'/assets/logo.jpg') ON CONFLICT(id) DO NOTHING;`);
-try { await pool.query("ALTER TABLE episodes ADD COLUMN IF NOT EXISTS video_sources JSONB NOT NULL DEFAULT '[]'::jsonb"); videoSourcesReady = true; }
-catch (error) { console.error('Episode server-links migration failed; legacy playback remains available:', error.message); }
+// Read legacy multi-server storage only when it already exists; never create or alter schema here.
+try {
+ const { rows } = await pool.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='episodes' AND column_name='video_sources') AS ready");
+ videoSourcesReady = !!rows[0]?.ready;
+} catch (error) {
+ videoSourcesReady = false;
+ console.error('Legacy video-source lookup unavailable; using the primary video URL:', error.message);
+}
 
 // Legacy demo anime seeding is intentionally disabled; production catalog is admin-managed.
 if(process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){const h=await bcrypt.hash(process.env.ADMIN_PASSWORD,12);await pool.query('insert into users(display_name,email,password_hash,role) values($1,$2,$3,$4) on conflict(email) do update set display_name=$1,password_hash=$3,role=$4',['PDI Admin',process.env.ADMIN_EMAIL.toLowerCase(),h,'admin'])}}
@@ -251,7 +257,7 @@ app.get('/api/episodes/:id/play',auth,async(req,res)=>{
     episodeId:episode.id,
     videoUrl:episode.video_url,
     language:episode.language||'Hindi',
-    videoSources:Array.isArray(episode.video_sources)?episode.video_sources:[],
+    videoSources:Array.isArray(episode.video_sources)?episode.video_sources.slice(0,1):[],
     isExclusive:episode.is_exclusive
   });
 });
@@ -315,126 +321,82 @@ app.patch('/api/admin/anime/bulk',admin,async(req,res)=>{const ids=[...new Set((
 app.get('/api/admin/schedule',admin,async(req,res)=>{const{rows}=await pool.query("select id,title,year,status,type,created_at from anime order by case status when 'on-air' then 1 when 'ongoing' then 2 when 'upcoming' then 3 else 4 end,created_at desc");res.json(rows)});
 app.get('/api/admin/episodes',admin,async(req,res)=>{const{rows}=await pool.query('select e.*,a.title anime_title from episodes e join anime a on a.id=e.anime_id order by a.title,e.season_number,e.episode_number');res.json(rows)});
 app.post('/api/admin/episodes/bulk',admin,async(req,res)=>{
- if(!videoSourcesReady)return res.status(503).json({error:'Multi-server episode storage is not ready yet. Please retry shortly.'});
- const x=req.body||{},animeId=Number(x.animeId),legacyCount=Number(x.count);
+ const x=req.body||{},animeId=Number(x.animeId);
  if(!Number.isSafeInteger(animeId)||animeId<1)return res.status(400).json({error:'Choose a valid anime'});
- const check=await pool.query('select id from anime where id=$1',[animeId]);if(!check.rowCount)return res.status(404).json({error:'Anime not found'});
+ const check=await pool.query('select id from anime where id=$1',[animeId]);
+ if(!check.rowCount)return res.status(404).json({error:'Anime not found'});
  let rawRequested=[];
  if(Array.isArray(x.episodes)){
-  if(!x.episodes.length||x.episodes.length>5000)return res.status(400).json({error:'Submit between 1 and 5000 episode-language rows'});
+  if(!x.episodes.length||x.episodes.length>5000)return res.status(400).json({error:'Submit between 1 and 5000 episode rows'});
   rawRequested=x.episodes;
  }else{
-  const seasonNumber=Number(x.seasonNumber||1),start=Number(x.startEpisode||1),count=legacyCount,template=String(x.videoUrlTemplate||'').trim();
+  const seasonNumber=Number(x.seasonNumber||1),start=Number(x.startEpisode||1),count=Number(x.count),template=String(x.videoUrlTemplate||'').trim();
   if(!Number.isSafeInteger(count)||count<1||count>5000||!Number.isSafeInteger(start)||start<1||!Number.isSafeInteger(seasonNumber)||seasonNumber<1)return res.status(400).json({error:'Choose valid season, starting episode and count (1–5000)'});
   if(!template||!template.includes('{n}'))return res.status(400).json({error:'URL template must contain {n}'});
   rawRequested=Array.from({length:count},(_,i)=>({seasonNumber,episodeNumber:start+i,title:String(x.titlePrefix||'Episode')+' '+(start+i),videoUrl:template.replaceAll('{n}',String(start+i))}));
  }
- const fallbackLanguage=normalizeEpisodeLanguage(x.language,'Hindi')||'Hindi';
- const grouped=new Map();
+ const requested=[],seen=new Set();
  for(const raw of rawRequested){
   const seasonNumber=Number(raw.seasonNumber),episodeNumber=Number(raw.episodeNumber);
   if(!Number.isSafeInteger(seasonNumber)||seasonNumber<1||!Number.isSafeInteger(episodeNumber)||episodeNumber<1)return res.status(400).json({error:'Season and episode numbers must be positive integers'});
-  const language=normalizeEpisodeLanguage(raw.language||fallbackLanguage,'Hindi');
-  if(!language)return res.status(400).json({error:'Episode '+episodeNumber+' has an unsupported audio language'});
-  let videoSources;
-  try{videoSources=normalizeVideoSources(raw.videoSources,raw.videoUrl);}catch(error){return res.status(400).json({error:'Episode '+episodeNumber+' ('+language+'): '+error.message});}
-  const key=seasonNumber+':'+episodeNumber+':'+language;
-  const prior=grouped.get(key);
-  if(prior){
-   const merged=mergeVideoSources(prior.videoSources,videoSources);
-   prior.videoSources=merged.sources;
-   if(!prior.title&&raw.title)prior.title=String(raw.title).trim().slice(0,200);
-  }else{
-   grouped.set(key,{seasonNumber,episodeNumber,language,title:String(raw.title||'').trim().slice(0,200),videoSources});
-  }
+  const key=seasonNumber+':'+episodeNumber;
+  if(seen.has(key))return res.status(400).json({error:'Duplicate episode number in submitted batch: '+episodeNumber});
+  seen.add(key);
+  const source=Array.isArray(raw.videoSources)?raw.videoSources[0]:null;
+  const url=String(raw.videoUrl||source?.url||'').trim();
+  let primary;
+  try{primary=normalizeVideoSources([{url,playerMode:source?.playerMode||''}])[0];}
+  catch(error){return res.status(400).json({error:'Episode '+episodeNumber+': '+error.message});}
+  requested.push({seasonNumber,episodeNumber,title:String(raw.title||'Episode '+episodeNumber).trim().slice(0,200),videoUrl:primaryVideoUrl(primary)});
  }
- const requested=[...grouped.values()];
  if(!requested.length)return res.status(400).json({error:'No valid episode links were submitted'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock($1::int, 0)',[animeId]);
   const seasons=[...new Set(requested.map(e=>e.seasonNumber))];
-  const existing=await client.query(
-   'select id,season_number,episode_number,language,title,video_url,video_sources from episodes where anime_id=$1 and season_number=any($2::int[])',
-   [animeId,seasons]
-  );
-  const existingByKey=new Map(existing.rows.map(e=>[
-   Number(e.season_number)+':'+Number(e.episode_number)+':'+String(e.language||'Hindi'),
-   e
-  ]));
-  const results=[],created=[];
-  let mergedCount=0,unchangedCount=0;
+  const existing=await client.query('select season_number,episode_number from episodes where anime_id=$1 and season_number=any($2::int[])',[animeId,seasons]);
+  const existingKeys=new Set(existing.rows.map(e=>Number(e.season_number)+':'+Number(e.episode_number)));
+  const created=[],results=[];
+  let unchangedCount=0;
   for(const e of requested){
-   const key=e.seasonNumber+':'+e.episodeNumber+':'+e.language;
-   const current=existingByKey.get(key);
-   if(current){
-    const merged=mergeVideoSources(current.video_sources,e.videoSources,current.video_url);
-    if(merged.changed){
-     const updated=await client.query('update episodes set video_sources=$1::jsonb where id=$2 returning id',[JSON.stringify(merged.sources),current.id]);
-     mergedCount+=1;
-     results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'merged',addedSources:merged.addedCount,message:'New server links appended; existing primary and links were preserved'});
-    }else{
-     unchangedCount+=1;
-     results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'unchanged',addedSources:0,message:'All submitted server links already exist'});
-    }
+   const key=e.seasonNumber+':'+e.episodeNumber;
+   if(existingKeys.has(key)){
+    unchangedCount++;
+    results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'unchanged',addedSources:0,message:'Episode already exists; existing language and player data were preserved'});
     continue;
    }
-   const primary=e.videoSources[0];
    try{
     const inserted=await client.query(
-     'insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published,language,video_sources) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) returning *',
-     [animeId,e.seasonNumber,e.episodeNumber,e.title||('Episode '+e.episodeNumber),primaryVideoUrl(primary),'',!!x.isExclusive,x.isPublished!==false,e.language,JSON.stringify(e.videoSources)]
+     'insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',
+     [animeId,e.seasonNumber,e.episodeNumber,e.title,e.videoUrl,'',!!x.isExclusive,x.isPublished!==false]
     );
     created.push(inserted.rows[0]);
-    existingByKey.set(key,inserted.rows[0]);
-    results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'created',addedSources:e.videoSources.length});
+    existingKeys.add(key);
+    results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'created',addedSources:1});
    }catch(error){
     if(error.code!=='23505')throw error;
-    const raced=await client.query('select id,video_url,video_sources from episodes where anime_id=$1 and season_number=$2 and episode_number=$3 and language=$4',[animeId,e.seasonNumber,e.episodeNumber,e.language]);
-    if(!raced.rows[0])throw error;
-    const merged=mergeVideoSources(raced.rows[0].video_sources,e.videoSources,raced.rows[0].video_url);
-    if(merged.changed){
-     await client.query('update episodes set video_sources=$1::jsonb where id=$2',[JSON.stringify(merged.sources),raced.rows[0].id]);
-     mergedCount+=1;
-     results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'merged',addedSources:merged.addedCount,message:'Concurrent episode was found; new links were appended'});
-    }else{
-     unchangedCount+=1;
-     results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,language:e.language,status:'unchanged',addedSources:0});
-    }
+    unchangedCount++;
+    results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'unchanged',addedSources:0,message:'Episode already exists; no existing data was changed'});
    }
   }
   await client.query('COMMIT');
-  res.status(created.length?201:200).json({
-   count:created.length+mergedCount,
-   createdCount:created.length,
-   mergedCount,
-   unchangedCount,
-   skippedCount:unchangedCount,
-   failedCount:0,
-   sourceCount:results.reduce((sum,row)=>sum+Number(row.addedSources||0),0),
-   episodes:created,
-   results
-  });
+  res.status(created.length?201:200).json({count:created.length,createdCount:created.length,mergedCount:0,unchangedCount,skippedCount:unchangedCount,failedCount:0,sourceCount:created.length,episodes:created,results});
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 
 // Admin-only Anime-bot import. Bot credentials stay server-side; existing Neon bulk-save route remains the final confirmation step.
 app.post('/api/admin/bulk-episode-import',admin,async(req,res)=>{
- const anime=String(req.body?.anime||'').trim(),season=Number(req.body?.season),language=String(req.body?.language||'').trim();
- if(!/^[\w\s:.'-]{1,100}$/.test(anime)||!Number.isSafeInteger(season)||season<1||season>100||![...AUDIO_LANGUAGES,'All'].includes(language))return res.status(400).json({error:'Choose a valid anime, season and supported language'});
- const botUrl=String(process.env.ANIME_BOT_BULK_URL||'').trim().replace(/\/$/,''),secret=String(process.env.ANIME_BOT_BULK_SECRET||'');
- if(!botUrl||!secret)return res.status(503).json({error:'Anime-bot integration is not configured on the backend'});
- let target;try{target=new URL('/admin/bulk-extract',botUrl);if(target.protocol!=='https:')throw new Error();}catch{return res.status(503).json({error:'Anime-bot endpoint must be a valid HTTPS URL'});}
- try{
-  const response=await fetch(target,{method:'POST',headers:{'Content-Type':'application/json','X-PrimeHindi-Bulk-Secret':secret},body:JSON.stringify({anime,season,language,command:'/seasons '+anime+' | '+season+' | '+language}),signal:AbortSignal.timeout(150000)});
-  const data=await response.json().catch(()=>({}));
-  if(!response.ok)return res.status(response.status===429?429:502).json({error:data.error||'Anime-bot extraction failed'});
-  if(!Array.isArray(data.rows)||!data.rows.length)return res.status(422).json({error:'Anime-bot returned no episode rows'});
-  return res.json({anime,season,language,command:data.command||'',filename:data.filename||'',rows:data.rows,csv:data.csv||'',episodeCount:data.rows.length});
- }catch(error){return res.status(502).json({error:error.name==='TimeoutError'?'Anime-bot extraction timed out':'Anime-bot service unavailable'});}
+ return res.status(410).json({error:'Anime Bot multi-language and multi-server import is disabled on Prime Hindi.'});
 });
-app.post('/api/admin/episodes',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query('insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',[x.animeId,x.seasonNumber||1,x.episodeNumber,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false]);res.status(201).json(rows[0])});
+app.post('/api/admin/episodes',admin,async(req,res)=>{
+ const x=req.body||{},season=Number(x.seasonNumber||1),episode=Number(x.episodeNumber);
+ if(!Number.isSafeInteger(Number(x.animeId))||Number(x.animeId)<1||!Number.isSafeInteger(season)||season<1||!Number.isSafeInteger(episode)||episode<1)return res.status(400).json({error:'Choose a valid anime, season and episode number'});
+ const existing=await pool.query('select id from episodes where anime_id=$1 and season_number=$2 and episode_number=$3 limit 1',[x.animeId,season,episode]);
+ if(existing.rowCount)return res.status(409).json({error:'This episode already exists. Edit the existing episode instead.'});
+ const{rows}=await pool.query('insert into episodes(anime_id,season_number,episode_number,title,video_url,thumbnail_url,is_exclusive,is_published) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',[x.animeId,season,episode,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false]);
+ res.status(201).json(rows[0]);
+});
 app.put('/api/admin/episodes/:id',admin,async(req,res)=>{const x=req.body;const{rows}=await pool.query('update episodes set anime_id=$1,season_number=$2,episode_number=$3,title=$4,video_url=$5,thumbnail_url=$6,is_exclusive=$7,is_published=$8 where id=$9 returning *',[x.animeId,x.seasonNumber||1,x.episodeNumber,x.title||'',x.videoUrl,x.thumbnailUrl||'',!!x.isExclusive,x.isPublished!==false,req.params.id]);if(!rows[0])return res.sendStatus(404);res.json(rows[0])});
 app.delete('/api/admin/episodes/:id',admin,async(req,res)=>{await pool.query('delete from episodes where id=$1',[req.params.id]);res.sendStatus(204)});
 app.get('/api/watchlist',auth,async(req,res)=>{const{rows}=await pool.query('select a.* from watchlist w join anime a on a.id=w.anime_id where w.user_id=$1 order by a.title',[req.user.id]);res.json(rows)});
