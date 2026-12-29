@@ -46,7 +46,7 @@ function requestLang(req) {
 
 const INSERT_RE = /^(\s*insert into episodes\()([^)]*)(\) values\()([^)]*)(\) returning \*\s*)$/i;
 const UPDATE_RE = /^(\s*update episodes set [\s\S]*?is_published=\$8)( where id=\$9 returning \*\s*)$/i;
-const OCCUPIED_SQL = 'select season_number,episode_number from episodes where anime_id=$1 and season_number=any($2::int[])';
+const OCCUPIED_SQL = 'select id,season_number,episode_number,video_url from episodes where anime_id=$1 and season_number=any($2::int[])';
 
 function rewrite(text, values, req) {
   if (!Array.isArray(values)) return null;
