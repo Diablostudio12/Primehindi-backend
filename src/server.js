@@ -355,15 +355,28 @@ app.post('/api/admin/episodes/bulk',admin,async(req,res)=>{
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock($1::int, 0)',[animeId]);
   const seasons=[...new Set(requested.map(e=>e.seasonNumber))];
-  const existing=await client.query('select season_number,episode_number from episodes where anime_id=$1 and season_number=any($2::int[])',[animeId,seasons]);
-  const existingKeys=new Set(existing.rows.map(e=>Number(e.season_number)+':'+Number(e.episode_number)));
+  const existing=await client.query('select id,season_number,episode_number,video_url from episodes where anime_id=$1 and season_number=any($2::int[])',[animeId,seasons]);
+  const existingByKey=new Map(existing.rows.map(e=>[Number(e.season_number)+':'+Number(e.episode_number),e]));
+  const existingKeys=new Set(existingByKey.keys());
   const created=[],results=[];
-  let unchangedCount=0;
+  let unchangedCount=0,updatedCount=0;
   for(const e of requested){
    const key=e.seasonNumber+':'+e.episodeNumber;
    if(existingKeys.has(key)){
+    const current=existingByKey.get(key);
+    if(!String(current?.video_url||'').trim()){
+     const filled=await client.query(
+      "update episodes set video_url=$1 where id=$2 and coalesce(video_url,'')='' returning id",
+      [e.videoUrl,current.id]
+     );
+     if(filled.rowCount){
+      updatedCount++;
+      results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'updated',addedSources:1,message:'Existing episode had no video URL; the missing link was added without changing other episode data'});
+      continue;
+     }
+    }
     unchangedCount++;
-    results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'unchanged',addedSources:0,message:'Episode already exists; existing language and player data were preserved'});
+    results.push({seasonNumber:e.seasonNumber,episodeNumber:e.episodeNumber,status:'unchanged',addedSources:0,message:'Episode already has a video URL; existing language and player data were preserved'});
     continue;
    }
    try{
@@ -381,7 +394,7 @@ app.post('/api/admin/episodes/bulk',admin,async(req,res)=>{
    }
   }
   await client.query('COMMIT');
-  res.status(created.length?201:200).json({count:created.length,createdCount:created.length,mergedCount:0,unchangedCount,skippedCount:unchangedCount,failedCount:0,sourceCount:created.length,episodes:created,results});
+  res.status(created.length?201:200).json({count:created.length+updatedCount,createdCount:created.length,updatedCount,mergedCount:0,unchangedCount,skippedCount:unchangedCount,failedCount:0,sourceCount:created.length+updatedCount,episodes:created,results});
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 
